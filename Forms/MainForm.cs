@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Media;
 using AkilliDurusAnalizi.Controls;
 using AkilliDurusAnalizi.Services;
 using OpenCvSharp;
@@ -17,11 +18,17 @@ public sealed class MainForm : Form
     private TestRecord? _selectedRecord;
 
     private readonly List<Button> _navButtons = [];
-    private readonly Panel[] _pages = new Panel[4];
+    private readonly Panel[] _pages = new Panel[5];
 
     private readonly Label _lblFps;
+    private readonly Button _btnCoach;
     private readonly Label _lblStatusPill;
     private readonly Label _lblTimer;
+
+    private readonly NotifyIcon _trayIcon;
+    private bool _coachEnabled;
+    private DateTime? _badPostureSince;
+    private DateTime _lastCoachAlert = DateTime.MinValue;
 
     private Label _lblStatTotal = null!;
     private Label _lblStatAvg = null!;
@@ -41,9 +48,15 @@ public sealed class MainForm : Form
     private readonly DataGridView _miniGrid;
 
     private readonly DataGridView _fullGrid;
+    private readonly TrendChartPanel _trendChart;
     private readonly Label _lblDetailHeader;
     private readonly Dictionary<string, Label> _detailCards = new();
     private readonly Label _lblDetailNotes;
+    private readonly PictureBox _picSnapshot;
+    private readonly DataGridView _usersGrid;
+
+    private Bitmap? _worstTestBitmap;
+    private int _worstTestScore = 101;
 
     private YoloPoseEngine? _poseEngine;
     private CancellationTokenSource? _camCts;
@@ -74,6 +87,13 @@ public sealed class MainForm : Form
         _countdownTimer = new Timer { Interval = 1000 };
         _countdownTimer.Tick += OnCountdownTick;
 
+        _trayIcon = new NotifyIcon
+        {
+            Icon = SystemIcons.Information,
+            Text = "Akıllı Duruş Analizi",
+            Visible = true
+        };
+
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -101,7 +121,7 @@ public sealed class MainForm : Form
         rightCol.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.Controls.Add(rightCol, 1, 0);
 
-        (_lblFps, _lblStatusPill, _lblTimer, var topBar) = BuildTopBar();
+        (_lblFps, _btnCoach, _lblStatusPill, _lblTimer, var topBar) = BuildTopBar();
         rightCol.Controls.Add(topBar, 0, 0);
 
         var contentHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(7, 13, 25) };
@@ -111,9 +131,10 @@ public sealed class MainForm : Form
             _lblOverallScore, _lblPostureBadge, _metricHand, _metricPosture,
             _metricShoulder, _metricNeck, _miniGrid, _pages[0]) = BuildLivePage();
 
-        (_fullGrid, _pages[1]) = BuildHistoryPage();
-        (_lblDetailHeader, _lblDetailNotes, _pages[2]) = BuildDetailPage();
+        (_fullGrid, _trendChart, _pages[1]) = BuildHistoryPage();
+        (_lblDetailHeader, _lblDetailNotes, _picSnapshot, _pages[2]) = BuildDetailPage();
         _pages[3] = BuildExportPage();
+        (_usersGrid, _pages[4]) = BuildUsersPage();
 
         foreach (var page in _pages)
         {
@@ -162,7 +183,7 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(lblBrand);
         sidebar.Controls.Add(lblSub);
 
-        string[] navTitles = ["Canlı Analiz", "Geçmiş Kayıtlar", "Sonuç Detayı", "Kayıtları Temizle / Dışa Aktar"];
+        string[] navTitles = ["Canlı Analiz", "Geçmiş Kayıtlar", "Sonuç Detayı", "Kayıtları Temizle / Dışa Aktar", "Kullanıcı Yönetimi"];
         int navY = 86;
         for (int i = 0; i < navTitles.Length; i++)
         {
@@ -241,7 +262,7 @@ public sealed class MainForm : Form
         return sidebar;
     }
 
-    private (Label fps, Label statusPill, Label timer, Panel bar) BuildTopBar()
+    private (Label fps, Button coachBtn, Label statusPill, Label timer, Panel bar) BuildTopBar()
     {
         var bar = new Panel
         {
@@ -264,6 +285,27 @@ public sealed class MainForm : Form
             BackColor = Color.FromArgb(19, 30, 51),
             ForeColor = Color.FromArgb(56, 189, 248),
             Font = new Font("Segoe UI", 8.8f, FontStyle.Bold)
+        };
+
+        var btnCoach = new Button
+        {
+            Text = "Duruş Koçu: Kapalı",
+            Location = new Point(110, 13),
+            Size = new Size(155, 30),
+            BackColor = Color.FromArgb(30, 41, 59),
+            ForeColor = Color.FromArgb(203, 213, 225),
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            Cursor = Cursors.Hand
+        };
+        btnCoach.FlatAppearance.BorderColor = Color.FromArgb(51, 65, 85);
+        btnCoach.Click += (_, _) =>
+        {
+            _coachEnabled = !_coachEnabled;
+            _badPostureSince = null;
+            btnCoach.Text = _coachEnabled ? "Duruş Koçu: Açık" : "Duruş Koçu: Kapalı";
+            btnCoach.BackColor = _coachEnabled ? Color.FromArgb(5, 150, 105) : Color.FromArgb(30, 41, 59);
+            btnCoach.ForeColor = _coachEnabled ? Color.White : Color.FromArgb(203, 213, 225);
         };
 
         var lblTimer = new Label
@@ -289,8 +331,8 @@ public sealed class MainForm : Form
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
         };
 
-        bar.Controls.AddRange([lblFps, lblStatus, lblTimer]);
-        return (lblFps, lblStatus, lblTimer, bar);
+        bar.Controls.AddRange([lblFps, btnCoach, lblStatus, lblTimer]);
+        return (lblFps, btnCoach, lblStatus, lblTimer, bar);
     }
 
     private (PictureBox pic, Label calib, Button btnCal, Button btnStart, SkeletonCanvasPanel skel,
@@ -483,11 +525,12 @@ public sealed class MainForm : Form
             mHand, mPosture, mShoulder, mNeck, miniGrid, page);
     }
 
-    private (DataGridView fullGrid, Panel page) BuildHistoryPage()
+    private (DataGridView fullGrid, TrendChartPanel chart, Panel page) BuildHistoryPage()
     {
         var page = new Panel { Padding = new Padding(20), BackColor = Color.FromArgb(7, 13, 25) };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 210));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         page.Controls.Add(layout);
@@ -516,14 +559,17 @@ public sealed class MainForm : Form
         hdr.Controls.AddRange([title, btnDet, btnDel]);
         layout.Controls.Add(hdr, 0, 0);
 
+        var chart = new TrendChartPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 12) };
+        layout.Controls.Add(chart, 0, 1);
+
         var fullGrid = CreateStyledGrid(["ID", "Ad Soyad", "Tarih / Saat", "Süre", "Puan", "Durum", "Boyun°", "Omuz°"]);
         fullGrid.CellDoubleClick += (_, _) => OpenSelectedDetail();
-        layout.Controls.Add(fullGrid, 0, 1);
+        layout.Controls.Add(fullGrid, 0, 2);
 
-        return (fullGrid, page);
+        return (fullGrid, chart, page);
     }
 
-    private (Label header, Label notes, Panel page) BuildDetailPage()
+    private (Label header, Label notes, PictureBox snapshot, Panel page) BuildDetailPage()
     {
         var page = new Panel { Padding = new Padding(20), BackColor = Color.FromArgb(7, 13, 25) };
         var title = new Label
@@ -538,7 +584,7 @@ public sealed class MainForm : Form
 
         var card = MakeCard();
         card.Location = new Point(20, 60);
-        card.Size = new Size(920, 480);
+        card.Size = new Size(1040, 500);
         card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         card.Padding = new Padding(20);
         page.Controls.Add(card);
@@ -549,7 +595,7 @@ public sealed class MainForm : Form
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             ForeColor = Color.FromArgb(56, 189, 248),
             Location = new Point(20, 18),
-            Size = new Size(860, 28)
+            Size = new Size(980, 28)
         };
         card.Controls.Add(lblHeader);
 
@@ -565,12 +611,12 @@ public sealed class MainForm : Form
 
         for (int i = 0; i < fields.Length; i++)
         {
-            int col = i % 3;
-            int row = i / 3;
+            int col = i % 2;
+            int row = i / 2;
             var box = new Panel
             {
-                Location = new Point(20 + col * 290, 62 + row * 92),
-                Size = new Size(276, 78),
+                Location = new Point(20 + col * 290, 62 + row * 88),
+                Size = new Size(276, 76),
                 BackColor = Color.FromArgb(11, 19, 36)
             };
             box.Paint += (_, e) =>
@@ -590,21 +636,85 @@ public sealed class MainForm : Form
             Text = "Öneriler ve Notlar",
             Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
             ForeColor = Color.FromArgb(203, 213, 225),
-            Location = new Point(20, 258),
+            Location = new Point(20, 336),
             AutoSize = true
         };
         var lblNotes = new Label
         {
             Text = "Bir test tamamlandığında veya Geçmiş Kayıtlar sekmesinden bir kayıt seçildiğinde detaylı ergonomik öneriler burada görüntülenir.",
-            Location = new Point(20, 288),
-            Size = new Size(860, 150),
+            Location = new Point(20, 364),
+            Size = new Size(566, 112),
             BackColor = Color.FromArgb(11, 19, 36),
             ForeColor = Color.FromArgb(203, 213, 225),
             Padding = new Padding(14)
         };
-        card.Controls.AddRange([lblRec, lblNotes]);
 
-        return (lblHeader, lblNotes, page);
+        var lblSnapTitle = new Label
+        {
+            Text = "Test Anı İskelet Kanıtı (En Düşük Duruş Anı)",
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(203, 213, 225),
+            Location = new Point(610, 62),
+            AutoSize = true
+        };
+        var picSnap = new PictureBox
+        {
+            Location = new Point(610, 90),
+            Size = new Size(406, 386),
+            BackColor = Color.FromArgb(5, 10, 20),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BorderStyle = BorderStyle.FixedSingle
+        };
+
+        card.Controls.AddRange([lblRec, lblNotes, lblSnapTitle, picSnap]);
+
+        return (lblHeader, lblNotes, picSnap, page);
+    }
+
+    private (DataGridView usersGrid, Panel page) BuildUsersPage()
+    {
+        var page = new Panel { Padding = new Padding(20), BackColor = Color.FromArgb(7, 13, 25) };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        page.Controls.Add(layout);
+
+        var hdr = new Panel { Dock = DockStyle.Fill };
+        var title = new Label
+        {
+            Text = "Kullanıcı Yönetimi (Admin)",
+            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
+            ForeColor = Color.White,
+            Location = new Point(0, 6),
+            AutoSize = true
+        };
+
+        var btnDelUser = MakeActionButton("Kullanıcıyı Sil", Color.FromArgb(153, 27, 27));
+        btnDelUser.Size = new Size(135, 36);
+        btnDelUser.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnDelUser.Location = new Point(hdr.Width - 135, 4);
+        btnDelUser.Click += (_, _) => DeleteSelectedUser();
+
+        var btnResetPw = MakeActionButton("Şifre Sıfırla", Color.FromArgb(180, 83, 9));
+        btnResetPw.Size = new Size(125, 36);
+        btnResetPw.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnResetPw.Location = new Point(hdr.Width - 270, 4);
+        btnResetPw.Click += (_, _) => ResetSelectedUserPassword();
+
+        var btnToggleRole = MakeActionButton("Rol Değiştir", Color.FromArgb(37, 99, 235));
+        btnToggleRole.Size = new Size(125, 36);
+        btnToggleRole.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnToggleRole.Location = new Point(hdr.Width - 405, 4);
+        btnToggleRole.Click += (_, _) => ToggleSelectedUserRole();
+
+        hdr.Controls.AddRange([title, btnToggleRole, btnResetPw, btnDelUser]);
+        layout.Controls.Add(hdr, 0, 0);
+
+        var usersGrid = CreateStyledGrid(["ID", "Ad Soyad", "E-Posta", "Rol", "Kayıt Tarihi"]);
+        layout.Controls.Add(usersGrid, 0, 1);
+
+        return (usersGrid, page);
     }
 
     private Panel BuildExportPage()
@@ -775,7 +885,7 @@ public sealed class MainForm : Form
 
     private void SwitchPage(int index)
     {
-        if (!IsAdmin && index is 1 or 3)
+        if (!IsAdmin && index is 1 or 3 or 4)
             index = 0;
 
         for (int i = 0; i < _pages.Length; i++)
@@ -788,6 +898,8 @@ public sealed class MainForm : Form
         }
         if (index == 2)
             RenderDetailPage();
+        else if (index == 4)
+            RefreshUsersUi();
     }
 
     private void StartCameraPipeline()
@@ -916,10 +1028,40 @@ public sealed class MainForm : Form
             _metricNeck.UpdateMetric(metrics.NeckText, metrics.NeckScore);
 
             if (_testActive)
+            {
                 _testSamples.Add(metrics);
+                if (metrics.OverallScore < _worstTestScore)
+                {
+                    _worstTestScore = metrics.OverallScore;
+                    _worstTestBitmap?.Dispose();
+                    _worstTestBitmap = (Bitmap)bmp.Clone();
+                }
+            }
+
+            if (_coachEnabled)
+            {
+                if (metrics.StatusLevel == "bad")
+                {
+                    _badPostureSince ??= DateTime.Now;
+                    if ((DateTime.Now - _badPostureSince.Value).TotalSeconds >= 8 &&
+                        (DateTime.Now - _lastCoachAlert).TotalSeconds >= 20)
+                    {
+                        _lastCoachAlert = DateTime.Now;
+                        SystemSounds.Exclamation.Play();
+                        _trayIcon.ShowBalloonTip(4000, "Akıllı Duruş Koçu",
+                            "Duruşunuz bozuldu! Lütfen sırtınızı dikleştirip ekranı göz hizasına alın.",
+                            ToolTipIcon.Warning);
+                    }
+                }
+                else
+                {
+                    _badPostureSince = null;
+                }
+            }
         }
         else
         {
+            _badPostureSince = null;
             _skeletonCanvas.ClearPose();
             _lblOverallScore.Text = "Puan: --";
             _lblPostureBadge.Text = metrics.StatusLabel;
@@ -937,6 +1079,9 @@ public sealed class MainForm : Form
         }
 
         _testSamples.Clear();
+        _worstTestBitmap?.Dispose();
+        _worstTestBitmap = null;
+        _worstTestScore = 101;
         _remainingSec = _testDuration;
         _testActive = true;
         _btnStartTest.Text = "Testi Durdur";
@@ -984,8 +1129,19 @@ public sealed class MainForm : Form
         string status = overall >= 80 ? "İyi, Dik Duruş" : overall >= 55 ? "Dikkat Edilmeli" : "Kötü Duruş";
         string notes = GenerateNotes(neckS, shoulderS, postureS, handS);
 
+        string snapshotPath = "";
+        if (_worstTestBitmap is not null)
+        {
+            var snapDir = Path.Combine(AppContext.BaseDirectory, "Data", "Snapshots");
+            Directory.CreateDirectory(snapDir);
+            snapshotPath = Path.Combine(snapDir, $"test_{DateTime.Now:yyyyMMdd_HHmmss}.jpg");
+            _worstTestBitmap.Save(snapshotPath, System.Drawing.Imaging.ImageFormat.Jpeg);
+            _worstTestBitmap.Dispose();
+            _worstTestBitmap = null;
+        }
+
         _selectedRecord = _db.SaveRecord(_user, _testDuration, overall, status,
-            neckS, shoulderS, postureS, handS, avgNeck, avgShoulder, avgSpine, cal, notes);
+            neckS, shoulderS, postureS, handS, avgNeck, avgShoulder, avgSpine, cal, notes, snapshotPath);
         RefreshRecordsUi();
 
         MessageBox.Show($"Test kaydedildi!\n\nGenel Puan: {overall} / 100\nDurum: {status}",
@@ -1009,6 +1165,7 @@ public sealed class MainForm : Form
         {
             _miniGrid.Rows.Clear();
             _fullGrid.Rows.Clear();
+            _trendChart.SetRecords([]);
             _lblStatTotal.Text = "0";
             _lblStatAvg.Text = "--";
             _lblStatBest.Text = "--";
@@ -1017,6 +1174,7 @@ public sealed class MainForm : Form
 
         var records = _db.GetRecords(_user);
         _selectedRecord ??= records.FirstOrDefault();
+        _trendChart.SetRecords(records);
 
         _miniGrid.Rows.Clear();
         foreach (var rec in records.Take(15))
@@ -1072,6 +1230,106 @@ public sealed class MainForm : Form
         _detailCards["posture"].Text = $"{r.PostureScore} ({r.AvgSpineAngle:0.0}°)";
         _detailCards["hand"].Text = $"{r.HandScore} / 100";
         _lblDetailNotes.Text = string.IsNullOrWhiteSpace(r.Notes) ? "Not bulunmuyor." : r.Notes;
+
+        var oldSnap = _picSnapshot.Image;
+        if (!string.IsNullOrWhiteSpace(r.SnapshotPath) && File.Exists(r.SnapshotPath))
+        {
+            using var fs = new FileStream(r.SnapshotPath, FileMode.Open, FileAccess.Read);
+            _picSnapshot.Image = Image.FromStream(fs);
+        }
+        else
+        {
+            _picSnapshot.Image = null;
+        }
+        oldSnap?.Dispose();
+    }
+
+    private void RefreshUsersUi()
+    {
+        if (!IsAdmin) return;
+        _usersGrid.Rows.Clear();
+        foreach (var u in _db.GetAllUsers())
+        {
+            int idx = _usersGrid.Rows.Add(u.Id, u.FullName, u.Email, u.Role, u.CreatedAt);
+            _usersGrid.Rows[idx].Tag = u;
+            _usersGrid.Rows[idx].Cells[3].Style.ForeColor =
+                string.Equals(u.Role, "Admin", StringComparison.OrdinalIgnoreCase)
+                    ? Color.FromArgb(56, 189, 248)
+                    : Color.FromArgb(203, 213, 225);
+        }
+    }
+
+    private void ToggleSelectedUserRole()
+    {
+        if (!IsAdmin || _usersGrid.CurrentRow?.Tag is not UserAccount target) return;
+        if (target.Id == _user.Id)
+        {
+            MessageBox.Show("Kendi aktif Admin rolünüzü değiştiremezsiniz.", "Uyarı", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        string nextRole = string.Equals(target.Role, "Admin", StringComparison.OrdinalIgnoreCase) ? "Kullanıcı" : "Admin";
+        _db.UpdateUserRole(target.Id, nextRole);
+        RefreshUsersUi();
+    }
+
+    private void ResetSelectedUserPassword()
+    {
+        if (!IsAdmin || _usersGrid.CurrentRow?.Tag is not UserAccount target) return;
+        using var dlg = new Form
+        {
+            Text = $"Şifre Sıfırla — {target.FullName}",
+            Size = new Size(360, 170),
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = Color.FromArgb(15, 23, 42),
+            ForeColor = Color.White,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false
+        };
+        var txt = new TextBox
+        {
+            Location = new Point(20, 24),
+            Size = new Size(300, 28),
+            BackColor = Color.FromArgb(11, 19, 36),
+            ForeColor = Color.White,
+            PlaceholderText = "Yeni şifre (en az 4 karakter)",
+            UseSystemPasswordChar = true
+        };
+        var btnOk = MakeActionButton("Kaydet", Color.FromArgb(37, 99, 235));
+        btnOk.Dock = DockStyle.None;
+        btnOk.Location = new Point(20, 72);
+        btnOk.Size = new Size(300, 36);
+        btnOk.Click += (_, _) =>
+        {
+            if (txt.Text.Length < 4)
+            {
+                MessageBox.Show("Şifre en az 4 karakter olmalıdır.", "Hata", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _db.ResetUserPassword(target.Id, txt.Text);
+            dlg.DialogResult = DialogResult.OK;
+            dlg.Close();
+        };
+        dlg.Controls.AddRange([txt, btnOk]);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            MessageBox.Show($"{target.FullName} kullanıcısının şifresi güncellendi.", "Başarılı", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void DeleteSelectedUser()
+    {
+        if (!IsAdmin || _usersGrid.CurrentRow?.Tag is not UserAccount target) return;
+        if (target.Id == _user.Id)
+        {
+            MessageBox.Show("Aktif oturumdaki kendi hesabınızı silemezsiniz.", "Uyarı", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (MessageBox.Show($"{target.FullName} ({target.Email}) kullanıcısını ve tüm test kayıtlarını silmek istediğinize emin misiniz?",
+            "Kullanıcıyı Sil", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+        {
+            _db.DeleteUser(target.Id);
+            RefreshUsersUi();
+            RefreshRecordsUi();
+        }
     }
 
     private void DeleteSelectedRecord()
@@ -1166,6 +1424,9 @@ public sealed class MainForm : Form
         {
             _countdownTimer.Dispose();
             _poseEngine?.Dispose();
+            _worstTestBitmap?.Dispose();
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
         }
         base.Dispose(disposing);
     }

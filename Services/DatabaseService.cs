@@ -28,7 +28,8 @@ public sealed record TestRecord(
     double AvgShoulderAngle,
     double AvgSpineAngle,
     bool Calibrated,
-    string Notes);
+    string Notes,
+    string SnapshotPath = "");
 
 public sealed class DatabaseService
 {
@@ -85,12 +86,29 @@ public sealed class DatabaseService
                 avg_spine_angle REAL NOT NULL,
                 calibrated INTEGER NOT NULL DEFAULT 0,
                 notes TEXT NOT NULL DEFAULT '',
+                snapshot_path TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
             );
             """;
         cmd.ExecuteNonQuery();
 
+        EnsureSnapshotColumn(conn);
         SeedDefaultAdmin(conn);
+    }
+
+    private static void EnsureSnapshotColumn(SqliteConnection conn)
+    {
+        using var check = conn.CreateCommand();
+        check.CommandText = "PRAGMA table_info(test_records);";
+        using var reader = check.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), "snapshot_path", StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        using var alter = conn.CreateCommand();
+        alter.CommandText = "ALTER TABLE test_records ADD COLUMN snapshot_path TEXT NOT NULL DEFAULT '';";
+        alter.ExecuteNonQuery();
     }
 
     private static void SeedDefaultAdmin(SqliteConnection conn)
@@ -260,7 +278,8 @@ public sealed class DatabaseService
         double avgShoulderAngle,
         double avgSpineAngle,
         bool calibrated,
-        string notes)
+        string notes,
+        string snapshotPath = "")
     {
         var createdAt = DateTime.Now.ToString("dd.MM.yyyy HH:mm");
         var rNeck = Math.Round(avgNeckAngle, 1);
@@ -273,12 +292,12 @@ public sealed class DatabaseService
             INSERT INTO test_records (
                 user_id, full_name, created_at, duration_sec, overall_score,
                 status_label, neck_score, shoulder_score, posture_score, hand_score,
-                avg_neck_angle, avg_shoulder_angle, avg_spine_angle, calibrated, notes
+                avg_neck_angle, avg_shoulder_angle, avg_spine_angle, calibrated, notes, snapshot_path
             )
             VALUES (
                 $uid, $name, $created, $dur, $overall,
                 $status, $neckS, $shS, $posS, $handS,
-                $neckA, $shA, $spA, $cal, $notes
+                $neckA, $shA, $spA, $cal, $notes, $snap
             );
             SELECT last_insert_rowid();
             """;
@@ -297,12 +316,13 @@ public sealed class DatabaseService
         cmd.Parameters.AddWithValue("$spA", rSpine);
         cmd.Parameters.AddWithValue("$cal", calibrated ? 1 : 0);
         cmd.Parameters.AddWithValue("$notes", notes);
+        cmd.Parameters.AddWithValue("$snap", snapshotPath);
 
         var id = Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
         return new TestRecord(
             id, user.Id, user.FullName, createdAt, durationSec, overallScore,
             statusLabel, neckScore, shoulderScore, postureScore, handScore,
-            rNeck, rShoulder, rSpine, calibrated, notes);
+            rNeck, rShoulder, rSpine, calibrated, notes, snapshotPath);
     }
 
     public List<TestRecord> GetRecords(UserAccount? user = null)
@@ -339,10 +359,59 @@ public sealed class DatabaseService
                 r.GetDouble(12),
                 r.GetDouble(13),
                 r.GetInt32(14) != 0,
-                r.GetString(15)));
+                r.GetString(15),
+                r.FieldCount > 16 ? r.GetString(16) : ""));
         }
 
         return list;
+    }
+
+    public List<UserAccount> GetAllUsers()
+    {
+        var users = new List<UserAccount>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, full_name, email, role, created_at FROM users ORDER BY id ASC;";
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            users.Add(new UserAccount(
+                r.GetInt32(0),
+                r.GetString(1),
+                r.GetString(2),
+                r.GetString(3),
+                r.GetString(4)));
+        }
+        return users;
+    }
+
+    public void UpdateUserRole(int userId, string newRole)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE users SET role = $role WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$role", newRole);
+        cmd.Parameters.AddWithValue("$id", userId);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void ResetUserPassword(int userId, string newPassword)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE users SET password_hash = $hash WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$hash", HashPassword(newPassword));
+        cmd.Parameters.AddWithValue("$id", userId);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteUser(int userId)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM users WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", userId);
+        cmd.ExecuteNonQuery();
     }
 
     public void DeleteRecord(int recordId)
