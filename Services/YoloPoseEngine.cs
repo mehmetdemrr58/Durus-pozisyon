@@ -1,0 +1,479 @@
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
+using OpenCvSharp;
+using Point = OpenCvSharp.Point;
+
+namespace AkilliDurusAnalizi.Services;
+
+public readonly record struct KeypointNorm(float X, float Y, float Conf);
+
+public sealed class PostureMetrics
+{
+    public bool Detected { get; init; }
+    public int OverallScore { get; init; }
+    public string StatusLabel { get; init; } = "Kişi Bekleniyor";
+    public string StatusLevel { get; init; } = "neutral";
+
+    public double NeckAngle { get; init; }
+    public double ShoulderAngle { get; init; }
+    public double SpineAngle { get; init; }
+
+    public int NeckScore { get; init; }
+    public string NeckText { get; init; } = "Belirsiz";
+
+    public int ShoulderScore { get; init; }
+    public string ShoulderText { get; init; } = "Belirsiz";
+
+    public int PostureScore { get; init; }
+    public string PostureText { get; init; } = "Belirsiz";
+
+    public int HandScore { get; init; }
+    public string HandText { get; init; } = "Belirsiz";
+
+    public bool Calibrated { get; init; }
+    public KeypointNorm[] KeypointsNorm { get; init; } = [];
+}
+
+public sealed class YoloPoseEngine : IDisposable
+{
+
+    public const int Nose = 0;
+    public const int LeftEye = 1;
+    public const int RightEye = 2;
+    public const int LeftEar = 3;
+    public const int RightEar = 4;
+    public const int LeftShoulder = 5;
+    public const int RightShoulder = 6;
+    public const int LeftElbow = 7;
+    public const int RightElbow = 8;
+    public const int LeftWrist = 9;
+    public const int RightWrist = 10;
+    public const int LeftHip = 11;
+    public const int RightHip = 12;
+    public const float ConfThreshold = 0.30f;
+
+    public static readonly (int A, int B)[] SkeletonConnections =
+    [
+        (Nose, LeftEye), (Nose, RightEye),
+        (LeftEye, LeftEar), (RightEye, RightEar),
+        (LeftShoulder, RightShoulder),
+        (LeftShoulder, LeftElbow), (LeftElbow, LeftWrist),
+        (RightShoulder, RightElbow), (RightElbow, RightWrist),
+        (LeftShoulder, LeftHip), (RightShoulder, RightHip),
+        (LeftHip, RightHip),
+        (LeftHip, 13), (13, 15),
+        (RightHip, 14), (14, 16)
+    ];
+
+    private const int InputSize = 640;
+    private readonly InferenceSession _session;
+    private readonly string _inputName;
+    private readonly float _emaAlpha;
+
+    private double? _emaNeck;
+    private double? _emaShoulder;
+    private double? _emaSpine;
+    private (float X, float Y, float Conf)[]? _emaKpts;
+
+    private readonly List<(double Neck, double Shoulder, double Spine)> _calibSamples = [];
+    private const int CalibrationTargetFrames = 12;
+
+    public bool IsCalibrated { get; private set; }
+    public bool IsCalibrating => _calibSamples.Count > 0 && _calibSamples.Count < CalibrationTargetFrames;
+    private double _baseNeck;
+    private double _baseShoulder;
+    private double _baseSpine;
+
+    public YoloPoseEngine(string? modelPath = null, float emaAlpha = 0.35f)
+    {
+        _emaAlpha = emaAlpha;
+        modelPath ??= Path.Combine(AppContext.BaseDirectory, "Models", "yolo11n-pose.onnx");
+        if (!File.Exists(modelPath))
+            throw new FileNotFoundException($"YOLO ONNX modeli bulunamadı: {modelPath}", modelPath);
+
+        var opts = new SessionOptions
+        {
+            GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL
+        };
+        _session = new InferenceSession(modelPath, opts);
+        _inputName = _session.InputMetadata.Keys.First();
+    }
+
+    public void StartCalibration()
+    {
+        _calibSamples.Clear();
+
+        _calibSamples.Add((-1, -1, -1));
+    }
+
+    public void ResetCalibration()
+    {
+        IsCalibrated = false;
+        _calibSamples.Clear();
+    }
+
+    public (Mat Annotated, PostureMetrics Metrics) AnalyzeFrame(Mat frameBgr)
+    {
+        var annotated = frameBgr.Clone();
+        int w = frameBgr.Width;
+        int h = frameBgr.Height;
+
+        var rawKpts = RunYoloPose(frameBgr);
+        if (rawKpts is null)
+        {
+            _emaKpts = null;
+            DrawHudBrackets(annotated, new Scalar(71, 85, 105));
+            return (annotated, new PostureMetrics { Calibrated = IsCalibrated });
+        }
+
+        var kpts = new (float X, float Y, float Conf)[17];
+        for (int i = 0; i < 17; i++)
+        {
+            if (_emaKpts is not null && rawKpts[i].Conf >= ConfThreshold && _emaKpts[i].Conf >= ConfThreshold)
+            {
+                kpts[i] = (
+                    _emaAlpha * rawKpts[i].X + (1f - _emaAlpha) * _emaKpts[i].X,
+                    _emaAlpha * rawKpts[i].Y + (1f - _emaAlpha) * _emaKpts[i].Y,
+                    rawKpts[i].Conf
+                );
+            }
+            else
+            {
+                kpts[i] = rawKpts[i];
+            }
+        }
+        _emaKpts = kpts;
+
+        if (kpts[LeftShoulder].Conf < ConfThreshold || kpts[RightShoulder].Conf < ConfThreshold)
+        {
+            DrawSkeleton(annotated, kpts);
+            DrawHudBrackets(annotated, new Scalar(11, 158, 245));
+            return (annotated, new PostureMetrics
+            {
+                Detected = false,
+                StatusLabel = "Omuzlar Görünmüyor",
+                StatusLevel = "warning",
+                Calibrated = IsCalibrated
+            });
+        }
+
+        var ls = new Point2d(kpts[LeftShoulder].X, kpts[LeftShoulder].Y);
+        var rs = new Point2d(kpts[RightShoulder].X, kpts[RightShoulder].Y);
+        var shoulderMid = new Point2d((ls.X + rs.X) / 2.0, (ls.Y + rs.Y) / 2.0);
+        double shoulderWidth = Math.Max(Math.Sqrt(Math.Pow(ls.X - rs.X, 2) + Math.Pow(ls.Y - rs.Y, 2)), 20.0);
+
+        var headPt = GetHeadAnchor(kpts) ?? new Point2d(shoulderMid.X, shoulderMid.Y - shoulderWidth * 0.7);
+
+        double rawNeck = AngleFromVertical(shoulderMid, headPt);
+        double rawShoulder = HorizontalTilt(ls, rs);
+
+        double rawSpine;
+        if (kpts[LeftHip].Conf >= ConfThreshold && kpts[RightHip].Conf >= ConfThreshold)
+        {
+            var hipMid = new Point2d(
+                (kpts[LeftHip].X + kpts[RightHip].X) / 2.0,
+                (kpts[LeftHip].Y + kpts[RightHip].Y) / 2.0);
+            rawSpine = AngleFromVertical(hipMid, shoulderMid);
+        }
+        else
+        {
+            double dxRatio = Math.Abs(headPt.X - shoulderMid.X) / shoulderWidth;
+            rawSpine = Math.Atan(dxRatio) * (180.0 / Math.PI) * 0.8;
+        }
+
+        _emaNeck = Smooth(_emaNeck, rawNeck);
+        _emaShoulder = Smooth(_emaShoulder, rawShoulder);
+        _emaSpine = Smooth(_emaSpine, rawSpine);
+
+        double neckAngle = _emaNeck.Value;
+        double shoulderAngle = _emaShoulder.Value;
+        double spineAngle = _emaSpine.Value;
+
+        if (_calibSamples.Count > 0)
+        {
+            if (_calibSamples[0].Neck < 0)
+                _calibSamples.Clear();
+
+            _calibSamples.Add((neckAngle, shoulderAngle, spineAngle));
+            if (_calibSamples.Count >= CalibrationTargetFrames)
+            {
+                _baseNeck = _calibSamples.Average(s => s.Neck);
+                _baseShoulder = _calibSamples.Average(s => s.Shoulder);
+                _baseSpine = _calibSamples.Average(s => s.Spine);
+                IsCalibrated = true;
+                _calibSamples.Clear();
+            }
+        }
+
+        double effNeck = IsCalibrated ? Math.Abs(neckAngle - _baseNeck) : neckAngle;
+        double effShoulder = IsCalibrated ? Math.Abs(shoulderAngle - _baseShoulder) : shoulderAngle;
+        double effSpine = IsCalibrated ? Math.Abs(spineAngle - _baseSpine) : spineAngle;
+
+        int neckScore = ClampScore(100.0 - Math.Max(0.0, effNeck - 6.0) * 3.8);
+        string neckText = neckScore >= 80 ? "Normal" : neckScore >= 55 ? "Hafif Eğik" : "İleri / Eğik";
+
+        int shoulderScore = ClampScore(100.0 - Math.Max(0.0, effShoulder - 3.0) * 6.0);
+        string shoulderText = shoulderScore >= 80 ? "Dengeli" : shoulderScore >= 55 ? "Hafif Asimetrik" : "Dengesiz";
+
+        int postureScore = ClampScore(100.0 - Math.Max(0.0, effSpine - 5.0) * 4.5);
+        string postureText = postureScore >= 80 ? "Dik / Dengeli" : postureScore >= 55 ? "Hafif Kambur" : "Eğik / Kambur";
+
+        var (handScore, handText) = EvaluateHands(kpts, ls, rs, shoulderWidth);
+
+        int overall = ClampScore(
+            neckScore * 0.35 +
+            shoulderScore * 0.25 +
+            postureScore * 0.30 +
+            handScore * 0.10);
+
+        string statusLabel, statusLevel;
+        Scalar hudColor;
+        if (overall >= 80)
+        {
+            statusLabel = "İYİ, DİK DURUŞ";
+            statusLevel = "good";
+            hudColor = new Scalar(129, 185, 16);
+        }
+        else if (overall >= 55)
+        {
+            statusLabel = "DİKKAT EDİLMELİ";
+            statusLevel = "warning";
+            hudColor = new Scalar(11, 158, 245);
+        }
+        else
+        {
+            statusLabel = "KÖTÜ DURUŞ";
+            statusLevel = "bad";
+            hudColor = new Scalar(68, 68, 239);
+        }
+
+        DrawSkeleton(annotated, kpts);
+        DrawAnglePills(annotated, headPt, shoulderMid, neckAngle, shoulderAngle);
+        DrawHudBrackets(annotated, hudColor);
+
+        var norm = new KeypointNorm[17];
+        for (int i = 0; i < 17; i++)
+            norm[i] = new KeypointNorm(kpts[i].X / Math.Max(w, 1), kpts[i].Y / Math.Max(h, 1), kpts[i].Conf);
+
+        var metrics = new PostureMetrics
+        {
+            Detected = true,
+            OverallScore = overall,
+            StatusLabel = statusLabel,
+            StatusLevel = statusLevel,
+            NeckAngle = Math.Round(neckAngle, 1),
+            ShoulderAngle = Math.Round(shoulderAngle, 1),
+            SpineAngle = Math.Round(spineAngle, 1),
+            NeckScore = neckScore,
+            NeckText = neckText,
+            ShoulderScore = shoulderScore,
+            ShoulderText = shoulderText,
+            PostureScore = postureScore,
+            PostureText = postureText,
+            HandScore = handScore,
+            HandText = handText,
+            Calibrated = IsCalibrated,
+            KeypointsNorm = norm
+        };
+
+        return (annotated, metrics);
+    }
+
+    private (float X, float Y, float Conf)[]? RunYoloPose(Mat frameBgr)
+    {
+        int origW = frameBgr.Width;
+        int origH = frameBgr.Height;
+        float scale = Math.Min((float)InputSize / origW, (float)InputSize / origH);
+        int newW = (int)Math.Round(origW * scale);
+        int newH = (int)Math.Round(origH * scale);
+        int padX = (InputSize - newW) / 2;
+        int padY = (InputSize - newH) / 2;
+
+        using var resized = new Mat();
+        Cv2.Resize(frameBgr, resized, new OpenCvSharp.Size(newW, newH));
+
+        using var canvas = new Mat(InputSize, InputSize, MatType.CV_8UC3, new Scalar(114, 114, 114));
+        resized.CopyTo(new Mat(canvas, new Rect(padX, padY, newW, newH)));
+
+        using var rgb = new Mat();
+        Cv2.CvtColor(canvas, rgb, ColorConversionCodes.BGR2RGB);
+
+        var tensor = new DenseTensor<float>([1, 3, InputSize, InputSize]);
+        unsafe
+        {
+            byte* ptr = (byte*)rgb.DataPointer;
+            int stride = (int)rgb.Step();
+            for (int y = 0; y < InputSize; y++)
+            {
+                byte* row = ptr + y * stride;
+                for (int x = 0; x < InputSize; x++)
+                {
+                    int idx = x * 3;
+                    tensor[0, 0, y, x] = row[idx] / 255f;
+                    tensor[0, 1, y, x] = row[idx + 1] / 255f;
+                    tensor[0, 2, y, x] = row[idx + 2] / 255f;
+                }
+            }
+        }
+
+        using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_inputName, tensor)]);
+        var output = results.First().AsTensor<float>();
+        int numAnchors = output.Dimensions[2];
+
+        int bestIdx = -1;
+        float bestConf = 0.35f;
+        for (int a = 0; a < numAnchors; a++)
+        {
+            float conf = output[0, 4, a];
+            if (conf > bestConf)
+            {
+                bestConf = conf;
+                bestIdx = a;
+            }
+        }
+
+        if (bestIdx < 0)
+            return null;
+
+        var kpts = new (float X, float Y, float Conf)[17];
+        for (int k = 0; k < 17; k++)
+        {
+            float kx = (output[0, 5 + k * 3, bestIdx] - padX) / scale;
+            float ky = (output[0, 5 + k * 3 + 1, bestIdx] - padY) / scale;
+            float kc = output[0, 5 + k * 3 + 2, bestIdx];
+            kpts[k] = (
+                Math.Clamp(kx, 0f, origW - 1f),
+                Math.Clamp(ky, 0f, origH - 1f),
+                kc);
+        }
+        return kpts;
+    }
+
+    private double Smooth(double? prev, double val) =>
+        prev is null ? val : _emaAlpha * val + (1.0 - _emaAlpha) * prev.Value;
+
+    public static double AngleFromVertical(Point2d p1, Point2d p2)
+    {
+        double dx = p2.X - p1.X;
+        double dy = p2.Y - p1.Y;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1e-5) return 0.0;
+        double cosTheta = Math.Clamp(-dy / len, -1.0, 1.0);
+        return Math.Acos(cosTheta) * (180.0 / Math.PI);
+    }
+
+    public static double HorizontalTilt(Point2d pLeft, Point2d pRight)
+    {
+        double dx = Math.Abs(pRight.X - pLeft.X);
+        double dy = Math.Abs(pRight.Y - pLeft.Y);
+        if (dx < 1e-5 && dy < 1e-5) return 0.0;
+        return Math.Atan2(dy, Math.Max(dx, 1e-5)) * (180.0 / Math.PI);
+    }
+
+    private static int ClampScore(double val) => (int)Math.Clamp(Math.Round(val), 0, 100);
+
+    private static Point2d? GetHeadAnchor((float X, float Y, float Conf)[] kpts)
+    {
+        if (kpts[LeftEar].Conf >= ConfThreshold && kpts[RightEar].Conf >= ConfThreshold)
+            return new Point2d((kpts[LeftEar].X + kpts[RightEar].X) / 2.0, (kpts[LeftEar].Y + kpts[RightEar].Y) / 2.0);
+        if (kpts[LeftEye].Conf >= ConfThreshold && kpts[RightEye].Conf >= ConfThreshold)
+            return new Point2d((kpts[LeftEye].X + kpts[RightEye].X) / 2.0, (kpts[LeftEye].Y + kpts[RightEye].Y) / 2.0);
+        if (kpts[Nose].Conf >= ConfThreshold)
+            return new Point2d(kpts[Nose].X, kpts[Nose].Y);
+        return null;
+    }
+
+    private static (int Score, string Text) EvaluateHands(
+        (float X, float Y, float Conf)[] kpts, Point2d ls, Point2d rs, double shoulderWidth)
+    {
+        double shoulderY = (ls.Y + rs.Y) / 2.0;
+        var wrists = new List<Point2d>();
+        if (kpts[LeftWrist].Conf >= ConfThreshold) wrists.Add(new Point2d(kpts[LeftWrist].X, kpts[LeftWrist].Y));
+        if (kpts[RightWrist].Conf >= ConfThreshold) wrists.Add(new Point2d(kpts[RightWrist].X, kpts[RightWrist].Y));
+
+        if (wrists.Count == 0)
+            return (100, "Normal / Rahat");
+
+        int raised = wrists.Count(w => w.Y < shoulderY + shoulderWidth * 0.25);
+        return (double)raised / wrists.Count >= 0.5
+            ? (25, "Yüksek / Sapmalı")
+            : (95, "Normal / Dengeli");
+    }
+
+    private static void DrawSkeleton(Mat img, (float X, float Y, float Conf)[] kpts)
+    {
+        foreach (var (a, b) in SkeletonConnections)
+        {
+            if (kpts[a].Conf >= ConfThreshold && kpts[b].Conf >= ConfThreshold)
+            {
+                bool isArm = a is LeftElbow or RightElbow or LeftWrist or RightWrist ||
+                             b is LeftElbow or RightElbow or LeftWrist or RightWrist;
+                var color = isArm ? new Scalar(129, 185, 16) : new Scalar(248, 189, 56);
+                Cv2.Line(img, new Point((int)kpts[a].X, (int)kpts[a].Y), new Point((int)kpts[b].X, (int)kpts[b].Y), color, 2, LineTypes.AntiAlias);
+            }
+        }
+
+        if (kpts[LeftShoulder].Conf >= ConfThreshold && kpts[RightShoulder].Conf >= ConfThreshold)
+        {
+            var sm = new Point(
+                (int)((kpts[LeftShoulder].X + kpts[RightShoulder].X) / 2f),
+                (int)((kpts[LeftShoulder].Y + kpts[RightShoulder].Y) / 2f));
+            var head = GetHeadAnchor(kpts);
+            if (head is not null)
+                Cv2.Line(img, sm, new Point((int)head.Value.X, (int)head.Value.Y), new Scalar(248, 189, 56), 2, LineTypes.AntiAlias);
+            Cv2.Circle(img, sm, 5, new Scalar(0, 215, 255), -1, LineTypes.AntiAlias);
+        }
+
+        for (int i = 0; i < 17; i++)
+        {
+            if (kpts[i].Conf >= ConfThreshold)
+            {
+                var pt = new Point((int)kpts[i].X, (int)kpts[i].Y);
+                Cv2.Circle(img, pt, 4, new Scalar(255, 200, 60), -1, LineTypes.AntiAlias);
+                Cv2.Circle(img, pt, 5, new Scalar(15, 23, 42), 1, LineTypes.AntiAlias);
+            }
+        }
+    }
+
+    private static void DrawAnglePills(Mat img, Point2d head, Point2d shoulderMid, double neckAngle, double shoulderAngle)
+    {
+        int w = img.Width;
+        int h = img.Height;
+        var pills = new (Point Pos, string Text)[]
+        {
+            (new Point(Math.Clamp((int)head.X + 18, 10, w - 120), Math.Clamp((int)head.Y + 15, 25, h - 30)),
+                $"Boyun: {Math.Round(neckAngle)} deg"),
+            (new Point(Math.Clamp((int)shoulderMid.X + 18, 10, w - 120), Math.Clamp((int)shoulderMid.Y + 5, 55, h - 30)),
+                $"Omuz: {Math.Round(shoulderAngle)} deg")
+        };
+
+        foreach (var (pos, text) in pills)
+        {
+            var size = Cv2.GetTextSize(text, HersheyFonts.HersheySimplex, 0.45, 1, out _);
+            Cv2.Rectangle(img, new Point(pos.X - 6, pos.Y - size.Height - 6), new Point(pos.X + size.Width + 8, pos.Y + 6), new Scalar(15, 23, 42), -1);
+            Cv2.Rectangle(img, new Point(pos.X - 6, pos.Y - size.Height - 6), new Point(pos.X + size.Width + 8, pos.Y + 6), new Scalar(71, 85, 105), 1);
+            Cv2.PutText(img, text, pos, HersheyFonts.HersheySimplex, 0.45, new Scalar(226, 232, 240), 1, LineTypes.AntiAlias);
+        }
+    }
+
+    private static void DrawHudBrackets(Mat img, Scalar color)
+    {
+        int w = img.Width;
+        int h = img.Height;
+        const int m = 12;
+        const int len = 22;
+        Cv2.Line(img, new Point(m, m), new Point(m + len, m), color, 2, LineTypes.AntiAlias);
+        Cv2.Line(img, new Point(m, m), new Point(m, m + len), color, 2, LineTypes.AntiAlias);
+        Cv2.Line(img, new Point(w - m, m), new Point(w - m - len, m), color, 2, LineTypes.AntiAlias);
+        Cv2.Line(img, new Point(w - m, m), new Point(w - m, m + len), color, 2, LineTypes.AntiAlias);
+        Cv2.Line(img, new Point(m, h - m), new Point(m + len, h - m), color, 2, LineTypes.AntiAlias);
+        Cv2.Line(img, new Point(m, h - m), new Point(m, h - m - len), color, 2, LineTypes.AntiAlias);
+        Cv2.Line(img, new Point(w - m, h - m), new Point(w - m - len, h - m), color, 2, LineTypes.AntiAlias);
+        Cv2.Line(img, new Point(w - m, h - m), new Point(w - m, h - m - len), color, 2, LineTypes.AntiAlias);
+    }
+
+    public void Dispose()
+    {
+        _session.Dispose();
+    }
+}
