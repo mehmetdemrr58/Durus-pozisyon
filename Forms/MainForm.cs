@@ -101,7 +101,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             BackColor = Color.FromArgb(7, 13, 25)
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 235));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 255));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         Controls.Add(root);
@@ -193,11 +193,11 @@ public sealed class MainForm : Form
             {
                 Text = navTitles[i],
                 Location = new Point(14, navY),
-                Size = new Size(206, 42),
+                Size = new Size(226, 42),
                 FlatStyle = FlatStyle.Flat,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(10, 0, 0, 0),
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Padding = new Padding(10, 0, 6, 0),
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
                 Cursor = Cursors.Hand,
                 Visible = allowed
             };
@@ -210,7 +210,7 @@ public sealed class MainForm : Form
 
         var userCard = new Panel
         {
-            Size = new Size(206, 98),
+            Size = new Size(226, 98),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
             Location = new Point(14, sidebar.ClientSize.Height - 114),
             BackColor = Color.FromArgb(15, 23, 42)
@@ -227,7 +227,7 @@ public sealed class MainForm : Form
             ForeColor = Color.FromArgb(251, 191, 36),
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Location = new Point(10, 10),
-            Size = new Size(186, 20)
+            Size = new Size(206, 20)
         };
         var lblRole = new Label
         {
@@ -235,13 +235,13 @@ public sealed class MainForm : Form
             ForeColor = Color.FromArgb(148, 163, 184),
             Font = new Font("Segoe UI", 8.5f),
             Location = new Point(10, 32),
-            Size = new Size(186, 18)
+            Size = new Size(206, 18)
         };
         var btnLogout = new Button
         {
             Text = "Çıkış Yap",
             Location = new Point(10, 58),
-            Size = new Size(186, 30),
+            Size = new Size(206, 30),
             BackColor = Color.FromArgb(30, 41, 59),
             ForeColor = Color.FromArgb(226, 232, 240),
             FlatStyle = FlatStyle.Flat,
