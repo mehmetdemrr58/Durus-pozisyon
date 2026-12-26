@@ -96,9 +96,22 @@ public sealed class DatabaseService
     private static void SeedDefaultAdmin(SqliteConnection conn)
     {
         using var check = conn.CreateCommand();
-        check.CommandText = "SELECT COUNT(1) FROM users WHERE LOWER(email) = 'admin@akillidurus.ai';";
-        var count = Convert.ToInt32(check.ExecuteScalar(), CultureInfo.InvariantCulture);
-        if (count > 0) return;
+        check.CommandText = "SELECT id FROM users WHERE LOWER(email) = 'admin@gmail.com' OR (LOWER(full_name) = 'admin' AND role = 'Admin') LIMIT 1;";
+        var existingId = check.ExecuteScalar();
+
+        if (existingId is not null && existingId != DBNull.Value)
+        {
+            using var update = conn.CreateCommand();
+            update.CommandText = """
+                UPDATE users
+                SET full_name = 'Admin', email = 'admin@gmail.com', password_hash = $hash, role = 'Admin'
+                WHERE id = $id;
+                """;
+            update.Parameters.AddWithValue("$hash", HashPassword("Admin"));
+            update.Parameters.AddWithValue("$id", Convert.ToInt32(existingId, CultureInfo.InvariantCulture));
+            update.ExecuteNonQuery();
+            return;
+        }
 
         using var insert = conn.CreateCommand();
         insert.CommandText = """
@@ -106,8 +119,8 @@ public sealed class DatabaseService
             VALUES ($name, $email, $hash, 'Admin', $created);
             """;
         insert.Parameters.AddWithValue("$name", "Admin");
-        insert.Parameters.AddWithValue("$email", "admin@akillidurus.ai");
-        insert.Parameters.AddWithValue("$hash", HashPassword("admin123"));
+        insert.Parameters.AddWithValue("$email", "admin@gmail.com");
+        insert.Parameters.AddWithValue("$hash", HashPassword("Admin"));
         insert.Parameters.AddWithValue("$created", DateTime.Now.ToString("dd.MM.yyyy HH:mm"));
         insert.ExecuteNonQuery();
     }

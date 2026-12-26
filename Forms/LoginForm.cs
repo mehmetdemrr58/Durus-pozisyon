@@ -80,7 +80,7 @@ public sealed class LoginForm : Form
 
         var lblNote = new Label
         {
-            Text = "Giriş yapmadan sistem kullanılamaz. (Varsayılan Admin: Admin / admin123)",
+            Text = "Giriş yapmadan sistem kullanılamaz. (Varsayılan Admin: Admin@gmail.com / Admin)",
             ForeColor = Color.FromArgb(100, 116, 139),
             Font = new Font("Segoe UI", 8.2f, FontStyle.Italic),
             Location = new Point(28, 288),
