@@ -95,11 +95,11 @@ public sealed class DatabaseService
 
     private static void SeedDefaultAdmin(SqliteConnection conn)
     {
-        using var check = conn.CreateCommand();
-        check.CommandText = "SELECT id FROM users WHERE LOWER(email) = 'admin@gmail.com' OR (LOWER(full_name) = 'admin' AND role = 'Admin') LIMIT 1;";
-        var existingId = check.ExecuteScalar();
+        using var checkEmail = conn.CreateCommand();
+        checkEmail.CommandText = "SELECT id FROM users WHERE LOWER(email) = 'admin@gmail.com' LIMIT 1;";
+        var emailId = checkEmail.ExecuteScalar();
 
-        if (existingId is not null && existingId != DBNull.Value)
+        if (emailId is not null && emailId != DBNull.Value)
         {
             using var update = conn.CreateCommand();
             update.CommandText = """
@@ -108,7 +108,25 @@ public sealed class DatabaseService
                 WHERE id = $id;
                 """;
             update.Parameters.AddWithValue("$hash", HashPassword("Admin"));
-            update.Parameters.AddWithValue("$id", Convert.ToInt32(existingId, CultureInfo.InvariantCulture));
+            update.Parameters.AddWithValue("$id", Convert.ToInt32(emailId, CultureInfo.InvariantCulture));
+            update.ExecuteNonQuery();
+            return;
+        }
+
+        using var checkLegacy = conn.CreateCommand();
+        checkLegacy.CommandText = "SELECT id FROM users WHERE LOWER(full_name) = 'admin' AND role = 'Admin' LIMIT 1;";
+        var legacyId = checkLegacy.ExecuteScalar();
+
+        if (legacyId is not null && legacyId != DBNull.Value)
+        {
+            using var update = conn.CreateCommand();
+            update.CommandText = """
+                UPDATE users
+                SET full_name = 'Admin', email = 'admin@gmail.com', password_hash = $hash, role = 'Admin'
+                WHERE id = $id;
+                """;
+            update.Parameters.AddWithValue("$hash", HashPassword("Admin"));
+            update.Parameters.AddWithValue("$id", Convert.ToInt32(legacyId, CultureInfo.InvariantCulture));
             update.ExecuteNonQuery();
             return;
         }
