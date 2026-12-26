@@ -13,6 +13,7 @@ public sealed class MainForm : Form
 {
     private readonly DatabaseService _db;
     private readonly UserAccount _user;
+    private bool IsAdmin => string.Equals(_user.Role, "Admin", StringComparison.OrdinalIgnoreCase);
     private TestRecord? _selectedRecord;
 
     private readonly List<Button> _navButtons = [];
@@ -162,24 +163,28 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(lblSub);
 
         string[] navTitles = ["Canlı Analiz", "Geçmiş Kayıtlar", "Sonuç Detayı", "Kayıtları Temizle / Dışa Aktar"];
+        int navY = 86;
         for (int i = 0; i < navTitles.Length; i++)
         {
             int idx = i;
+            bool allowed = IsAdmin || idx is 0 or 2;
             var btn = new Button
             {
                 Text = navTitles[i],
-                Location = new Point(14, 86 + i * 52),
+                Location = new Point(14, navY),
                 Size = new Size(206, 42),
                 FlatStyle = FlatStyle.Flat,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(10, 0, 0, 0),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                Visible = allowed
             };
             btn.FlatAppearance.BorderSize = 1;
             btn.Click += (_, _) => SwitchPage(idx);
             sidebar.Controls.Add(btn);
             _navButtons.Add(btn);
+            if (allowed) navY += 52;
         }
 
         var userCard = new Panel
@@ -301,9 +306,18 @@ public sealed class MainForm : Form
             RowCount = 1,
             BackColor = Color.FromArgb(7, 13, 25)
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 43));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+        if (IsAdmin)
+        {
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 43));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+        }
+        else
+        {
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
+        }
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.Controls.Add(grid);
 
@@ -460,6 +474,7 @@ public sealed class MainForm : Form
         };
         recLayout.Controls.Add(miniGrid, 0, 1);
 
+        recCard.Visible = IsAdmin;
         grid.Controls.Add(camCard, 0, 0);
         grid.Controls.Add(midCard, 1, 0);
         grid.Controls.Add(recCard, 2, 0);
@@ -760,6 +775,9 @@ public sealed class MainForm : Form
 
     private void SwitchPage(int index)
     {
+        if (!IsAdmin && index is 1 or 3)
+            index = 0;
+
         for (int i = 0; i < _pages.Length; i++)
         {
             _pages[i].Visible = i == index;
@@ -987,6 +1005,16 @@ public sealed class MainForm : Form
 
     private void RefreshRecordsUi()
     {
+        if (!IsAdmin)
+        {
+            _miniGrid.Rows.Clear();
+            _fullGrid.Rows.Clear();
+            _lblStatTotal.Text = "0";
+            _lblStatAvg.Text = "--";
+            _lblStatBest.Text = "--";
+            return;
+        }
+
         var records = _db.GetRecords(_user);
         _selectedRecord ??= records.FirstOrDefault();
 
@@ -1048,6 +1076,11 @@ public sealed class MainForm : Form
 
     private void DeleteSelectedRecord()
     {
+        if (!IsAdmin)
+        {
+            MessageBox.Show("Bu işlem için Admin yetkisi gereklidir.", "Yetki Yok", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         if (_fullGrid.CurrentRow?.Tag is not TestRecord rec)
         {
             MessageBox.Show("Lütfen silmek için tablodan bir kayıt seçin.", "Seçim Yok", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1060,6 +1093,11 @@ public sealed class MainForm : Form
 
     private void ExportCsv()
     {
+        if (!IsAdmin)
+        {
+            MessageBox.Show("Dosya indirme işlemi yalnızca Admin yetkisine açıktır.", "Yetki Yok", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         using var sfd = new SaveFileDialog
         {
             Filter = "CSV Dosyaları (*.csv)|*.csv",
@@ -1072,6 +1110,11 @@ public sealed class MainForm : Form
 
     private void ExportJson()
     {
+        if (!IsAdmin)
+        {
+            MessageBox.Show("Dosya indirme işlemi yalnızca Admin yetkisine açıktır.", "Yetki Yok", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         using var sfd = new SaveFileDialog
         {
             Filter = "JSON Dosyaları (*.json)|*.json",
@@ -1084,6 +1127,11 @@ public sealed class MainForm : Form
 
     private void ExportHtml()
     {
+        if (!IsAdmin)
+        {
+            MessageBox.Show("Dosya indirme işlemi yalnızca Admin yetkisine açıktır.", "Yetki Yok", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         using var sfd = new SaveFileDialog
         {
             Filter = "HTML Raporu (*.html)|*.html",
@@ -1097,6 +1145,11 @@ public sealed class MainForm : Form
 
     private void ClearAllRecords()
     {
+        if (!IsAdmin)
+        {
+            MessageBox.Show("Bu işlem için Admin yetkisi gereklidir.", "Yetki Yok", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         if (MessageBox.Show("Tüm test kayıtlarını kalıcı olarak silmek istediğinize emin misiniz?",
             "Kayıtları Temizle", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
         {

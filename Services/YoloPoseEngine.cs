@@ -89,6 +89,12 @@ public sealed class YoloPoseEngine : IDisposable
         _emaAlpha = emaAlpha;
         modelPath ??= Path.Combine(AppContext.BaseDirectory, "Models", "yolo11n-pose.onnx");
         if (!File.Exists(modelPath))
+        {
+            var fallback = @"C:\Users\Mehmet\.gemini\antigravity\scratch\AkilliDurusAnalizi\Models\yolo11n-pose.onnx";
+            if (File.Exists(fallback))
+                modelPath = fallback;
+        }
+        if (!File.Exists(modelPath))
             throw new FileNotFoundException($"YOLO ONNX modeli bulunamadı: {modelPath}", modelPath);
 
         var opts = new SessionOptions
