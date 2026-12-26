@@ -583,6 +583,7 @@ public sealed class MainForm : Form
         page.Controls.Add(title);
 
         var card = MakeCard();
+        card.Dock = DockStyle.None;
         card.Location = new Point(20, 60);
         card.Size = new Size(1040, 500);
         card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -771,8 +772,9 @@ public sealed class MainForm : Form
         }
 
         var exportCard = MakeCard();
+        exportCard.Dock = DockStyle.None;
         exportCard.Location = new Point(24, 168);
-        exportCard.Size = new Size(716, 235);
+        exportCard.Size = new Size(716, 244);
         exportCard.Padding = new Padding(22);
 
         var lblExpTitle = new Label
@@ -792,23 +794,27 @@ public sealed class MainForm : Form
         };
 
         var btnCsv = MakeActionButton("CSV Olarak İndir (Excel)", Color.FromArgb(5, 150, 105));
+        btnCsv.Dock = DockStyle.None;
         btnCsv.Location = new Point(22, 98);
         btnCsv.Size = new Size(212, 46);
         btnCsv.Click += (_, _) => ExportCsv();
 
         var btnJson = MakeActionButton("JSON Raporu İndir", Color.FromArgb(37, 99, 235));
+        btnJson.Dock = DockStyle.None;
         btnJson.Location = new Point(252, 98);
         btnJson.Size = new Size(212, 46);
         btnJson.Click += (_, _) => ExportJson();
 
         var btnHtml = MakeActionButton("HTML / PDF Raporu", Color.FromArgb(14, 116, 144));
+        btnHtml.Dock = DockStyle.None;
         btnHtml.Location = new Point(482, 98);
         btnHtml.Size = new Size(212, 46);
         btnHtml.Click += (_, _) => ExportHtml();
 
-        var btnClear = MakeActionButton("Tüm Test Kayıtlarını Kalıcı Olarak Temizle", Color.FromArgb(153, 27, 27));
-        btnClear.Location = new Point(22, 164);
-        btnClear.Size = new Size(672, 44);
+        var btnClear = MakeActionButton("Tüm Test Kayıtlarını ve Kanıt Fotoğraflarını Temizle", Color.FromArgb(153, 27, 27));
+        btnClear.Dock = DockStyle.None;
+        btnClear.Location = new Point(22, 168);
+        btnClear.Size = new Size(672, 46);
         btnClear.Click += (_, _) => ClearAllRecords();
 
         exportCard.Controls.AddRange([lblExpTitle, lblExpDesc, btnCsv, btnJson, btnHtml, btnClear]);
@@ -1408,13 +1414,24 @@ public sealed class MainForm : Form
             MessageBox.Show("Bu işlem için Admin yetkisi gereklidir.", "Yetki Yok", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        if (MessageBox.Show("Tüm test kayıtlarını kalıcı olarak silmek istediğinize emin misiniz?",
+        if (MessageBox.Show("Tüm test kayıtlarını ve kanıt fotoğraflarını kalıcı olarak silmek istediğinize emin misiniz?",
             "Kayıtları Temizle", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
         {
             int deleted = _db.ClearRecords(_user);
+            var snapDir = Path.Combine(AppContext.BaseDirectory, "Data", "Snapshots");
+            if (Directory.Exists(snapDir))
+            {
+                foreach (var file in Directory.GetFiles(snapDir, "*.jpg"))
+                {
+                    try { File.Delete(file); } catch { }
+                }
+            }
             _selectedRecord = null;
+            var oldSnap = _picSnapshot.Image;
+            _picSnapshot.Image = null;
+            oldSnap?.Dispose();
             RefreshRecordsUi();
-            MessageBox.Show($"{deleted} adet kayıt silindi.", "Temizlendi", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show($"{deleted} adet kayıt ve kanıt fotoğrafları silindi.", "Temizlendi", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
