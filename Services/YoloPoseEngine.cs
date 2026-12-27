@@ -73,9 +73,10 @@ public sealed class YoloPoseEngine : IDisposable
     private double? _emaNeck;
     private double? _emaShoulder;
     private double? _emaSpine;
+    private double? _emaForwardDrop;
     private (float X, float Y, float Conf)[]? _emaKpts;
 
-    private readonly List<(double Neck, double Shoulder, double Spine)> _calibSamples = [];
+    private readonly List<(double Neck, double Shoulder, double Spine, double ForwardDrop)> _calibSamples = [];
     private const int CalibrationTargetFrames = 12;
 
     public bool IsCalibrated { get; private set; }
@@ -83,6 +84,7 @@ public sealed class YoloPoseEngine : IDisposable
     private double _baseNeck;
     private double _baseShoulder;
     private double _baseSpine;
+    private double _baseForwardDrop;
 
     public YoloPoseEngine(string? modelPath = null, float emaAlpha = 0.35f)
     {
@@ -108,8 +110,7 @@ public sealed class YoloPoseEngine : IDisposable
     public void StartCalibration()
     {
         _calibSamples.Clear();
-
-        _calibSamples.Add((-1, -1, -1));
+        _calibSamples.Add((-1, -1, -1, -1));
     }
 
     public void ResetCalibration()
@@ -169,8 +170,20 @@ public sealed class YoloPoseEngine : IDisposable
         double shoulderWidth = Math.Max(Math.Sqrt(Math.Pow(ls.X - rs.X, 2) + Math.Pow(ls.Y - rs.Y, 2)), 20.0);
 
         var headPt = GetHeadAnchor(kpts) ?? new Point2d(shoulderMid.X, shoulderMid.Y - shoulderWidth * 0.7);
+        var facePt = GetFaceAnchor(kpts) ?? headPt;
 
-        double rawNeck = AngleFromVertical(shoulderMid, headPt);
+        double rawLateralNeck = AngleFromVertical(shoulderMid, headPt);
+        double verticalNeckRatio = (shoulderMid.Y - facePt.Y) / shoulderWidth;
+        double rawForwardDrop = Math.Max(0.0, (0.44 - verticalNeckRatio) * 115.0);
+
+        if (kpts[LeftEar].Conf >= ConfThreshold && kpts[RightEar].Conf >= ConfThreshold && kpts[Nose].Conf >= ConfThreshold)
+        {
+            double earMidY = (kpts[LeftEar].Y + kpts[RightEar].Y) / 2.0;
+            double earPitchRatio = (kpts[Nose].Y - earMidY) / shoulderWidth;
+            if (earPitchRatio > 0.14)
+                rawForwardDrop = Math.Max(rawForwardDrop, (earPitchRatio - 0.14) * 110.0);
+        }
+
         double rawShoulder = HorizontalTilt(ls, rs);
 
         double rawSpine;
@@ -184,14 +197,17 @@ public sealed class YoloPoseEngine : IDisposable
         else
         {
             double dxRatio = Math.Abs(headPt.X - shoulderMid.X) / shoulderWidth;
-            rawSpine = Math.Atan(dxRatio) * (180.0 / Math.PI) * 0.8;
+            rawSpine = Math.Max(Math.Atan(dxRatio) * (180.0 / Math.PI) * 0.8, rawForwardDrop * 0.65);
         }
 
-        _emaNeck = Smooth(_emaNeck, rawNeck);
+        _emaNeck = Smooth(_emaNeck, rawLateralNeck);
+        _emaForwardDrop = Smooth(_emaForwardDrop, rawForwardDrop);
         _emaShoulder = Smooth(_emaShoulder, rawShoulder);
         _emaSpine = Smooth(_emaSpine, rawSpine);
 
-        double neckAngle = _emaNeck.Value;
+        double lateralNeck = _emaNeck.Value;
+        double forwardDrop = _emaForwardDrop.Value;
+        double neckAngle = Math.Sqrt(lateralNeck * lateralNeck + forwardDrop * forwardDrop);
         double shoulderAngle = _emaShoulder.Value;
         double spineAngle = _emaSpine.Value;
 
@@ -200,18 +216,21 @@ public sealed class YoloPoseEngine : IDisposable
             if (_calibSamples[0].Neck < 0)
                 _calibSamples.Clear();
 
-            _calibSamples.Add((neckAngle, shoulderAngle, spineAngle));
+            _calibSamples.Add((lateralNeck, shoulderAngle, spineAngle, forwardDrop));
             if (_calibSamples.Count >= CalibrationTargetFrames)
             {
                 _baseNeck = _calibSamples.Average(s => s.Neck);
                 _baseShoulder = _calibSamples.Average(s => s.Shoulder);
                 _baseSpine = _calibSamples.Average(s => s.Spine);
+                _baseForwardDrop = _calibSamples.Average(s => s.ForwardDrop);
                 IsCalibrated = true;
                 _calibSamples.Clear();
             }
         }
 
-        double effNeck = IsCalibrated ? Math.Abs(neckAngle - _baseNeck) : neckAngle;
+        double effLatNeck = IsCalibrated ? Math.Abs(lateralNeck - _baseNeck) : lateralNeck;
+        double effFwdDrop = IsCalibrated ? Math.Max(0.0, forwardDrop - _baseForwardDrop) : forwardDrop;
+        double effNeck = Math.Sqrt(effLatNeck * effLatNeck + effFwdDrop * effFwdDrop);
         double effShoulder = IsCalibrated ? Math.Abs(shoulderAngle - _baseShoulder) : shoulderAngle;
         double effSpine = IsCalibrated ? Math.Abs(spineAngle - _baseSpine) : spineAngle;
 
@@ -377,6 +396,15 @@ public sealed class YoloPoseEngine : IDisposable
     }
 
     private static int ClampScore(double val) => (int)Math.Clamp(Math.Round(val), 0, 100);
+
+    private static Point2d? GetFaceAnchor((float X, float Y, float Conf)[] kpts)
+    {
+        if (kpts[Nose].Conf >= ConfThreshold)
+            return new Point2d(kpts[Nose].X, kpts[Nose].Y);
+        if (kpts[LeftEye].Conf >= ConfThreshold && kpts[RightEye].Conf >= ConfThreshold)
+            return new Point2d((kpts[LeftEye].X + kpts[RightEye].X) / 2.0, (kpts[LeftEye].Y + kpts[RightEye].Y) / 2.0);
+        return null;
+    }
 
     private static Point2d? GetHeadAnchor((float X, float Y, float Conf)[] kpts)
     {
