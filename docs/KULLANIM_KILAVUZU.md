@@ -21,7 +21,7 @@
 ## 4. Anlık Duruş Koçu
 1. Üst çubuğun solundaki **`Duruş Koçu: Kapalı`** butonuna tıklayın; yeşil **`Duruş Koçu: Açık`** olur.
 2. Test başlatmadan arka planda çalışır.
-3. Duruşunuz **8 saniye kesintisiz** şekilde `KÖTÜ DURUŞ` (< 55 puan) olursa kısa bir uyarı sesi ve Windows bildirimi alırsınız (20 sn bekleme süreli).
+3. Duruşunuz **3 saniye kesintisiz** şekilde bozulursa (< 70 puan) sesli uyarı (çift bip), ekran içi kırmızı uyarı banner'ı ve Windows bildirimi alırsınız (10 sn bekleme süreli).
 
 ## 5. Admin Özellikleri (Yalnızca `Admin` Rolü)
 - **Geçmiş Kayıtlar:** Tüm kullanıcıların testlerini listeler ve üstte **Gelişim & Trend Grafiği** gösterir. Bir satıra çift tıklayarak **Sonuç Detayı** (ve kanıt fotoğrafı) ekranını açabilirsiniz.

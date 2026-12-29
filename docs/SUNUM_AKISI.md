@@ -19,7 +19,7 @@
 1. **Tanıtım Videosu (isteğe bağlı açılış):** `AkilliDurusAnalizi_Tanitim.mp4` (40 sn).
 2. **Giriş:** `Kayıt Ol` → onay mesajı → `Giriş Yap` (Admin: `Admin@gmail.com` / `Admin`).
 3. **Kalibrasyon & Canlı Takip:** Dik oturup `Kalibrasyon Yap`, ardından başı öne eğip kırmızı/sarı uyarıyı ve açı artışını göster.
-4. **Duruş Koçu:** Üst bardan `Duruş Koçu: Açık` yapıp 8 saniye kötü duruşta uyarı sesini/bildirimini göster.
+4. **Duruş Koçu:** Üst bardan `Duruş Koçu: Açık` yapıp 3 saniye kötü duruşta uyarı sesini, kırmızı banner'ı ve bildirimi göster.
 5. **Admin Paneli:** `Geçmiş Kayıtlar` → Trend Grafiği → `Sonuç Detayı` (kanıt fotoğrafı) → `Kullanıcı Yönetimi` → `HTML / CSV` dışa aktarma.
 
 ## 5. Sonuç ve Öğrenilenler (≈ 45 saniye)

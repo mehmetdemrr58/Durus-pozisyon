@@ -11,7 +11,7 @@ Ultralytics **YOLO11n-Pose** (ONNX Runtime) ve **C# .NET 11 WinForms** ile geli�
 - **Kişisel Kalibrasyon**: Kullanıcının 12 karelik dik oturuşunu referans alarak kamera yüksekliği ve kişisel oturuş farklarını normalize eder.
 - **2D Dijital İkiz İskelet Kanvası (`SkeletonCanvasPanel.cs`)**: Çift tamponlu (flicker-free) grid üzerinde normalize edilmiş canlı iskelet görünümü ve anlık skor rozeti.
 - **20 Saniyelik Test & Kanıt Fotoğrafı**: Test sırasında en düşük puanlı anın iskelet çizimli karesini `Data/Snapshots/` altına kaydeder ve **Sonuç Detayı** ekranında gösterir.
-- **Anlık Duruş Koçu**: Üst bardan açıldığında arka planda takip yapar; 8 saniye üst üste `KÖTÜ DURUŞ` (< 55 puan) durumunda sesli ve Windows bildirim balonu ile uyarır (20 sn bekleme süreli).
+- **Anlık Duruş Koçu**: Üst bardan açıldığında arka planda takip yapar; 3 saniye üst üste kötü duruş (< 70 puan) durumunda sesli, çift bip, ekran içi kırmızı banner ve Windows bildirim balonu ile uyarır (10 sn bekleme süreli).
 - **Güvenli Kimlik Doğrulama & Rol Yetkilendirme**:
   - Yerel SQLite veritabanı (`Data/posture_app.db`), **PBKDF2-HMAC-SHA256** (120.000 iterasyon + 16-byte salt) parola özetleme ve **parametreli SQL sorguları**.
   - `Kayıt Ol` → ardından `Giriş Yap` akışı.

@@ -73,10 +73,11 @@ public sealed class YoloPoseEngine : IDisposable
     private double? _emaNeck;
     private double? _emaShoulder;
     private double? _emaSpine;
-    private double? _emaForwardDrop;
+    private double? _emaVerticalRatio;
+    private double? _emaHeadRoll;
     private (float X, float Y, float Conf)[]? _emaKpts;
 
-    private readonly List<(double Neck, double Shoulder, double Spine, double ForwardDrop)> _calibSamples = [];
+    private readonly List<(double Neck, double Shoulder, double Spine, double VerticalRatio, double HeadRoll)> _calibSamples = [];
     private const int CalibrationTargetFrames = 12;
 
     public bool IsCalibrated { get; private set; }
@@ -84,7 +85,8 @@ public sealed class YoloPoseEngine : IDisposable
     private double _baseNeck;
     private double _baseShoulder;
     private double _baseSpine;
-    private double _baseForwardDrop;
+    private double _baseVerticalRatio;
+    private double _baseHeadRoll;
 
     public YoloPoseEngine(string? modelPath = null, float emaAlpha = 0.35f)
     {
@@ -110,7 +112,7 @@ public sealed class YoloPoseEngine : IDisposable
     public void StartCalibration()
     {
         _calibSamples.Clear();
-        _calibSamples.Add((-1, -1, -1, -1));
+        _calibSamples.Add((-1, -1, -1, -1, -1));
     }
 
     public void ResetCalibration()
@@ -172,16 +174,22 @@ public sealed class YoloPoseEngine : IDisposable
         var headPt = GetHeadAnchor(kpts) ?? new Point2d(shoulderMid.X, shoulderMid.Y - shoulderWidth * 0.7);
         var facePt = GetFaceAnchor(kpts) ?? headPt;
 
-        double rawLateralNeck = AngleFromVertical(shoulderMid, headPt);
-        double verticalNeckRatio = (shoulderMid.Y - facePt.Y) / shoulderWidth;
-        double rawForwardDrop = Math.Max(0.0, (0.44 - verticalNeckRatio) * 115.0);
+        double rawHeadRoll = 0.0;
+        if (kpts[LeftEye].Conf >= ConfThreshold && kpts[RightEye].Conf >= ConfThreshold)
+            rawHeadRoll = Math.Max(rawHeadRoll, HorizontalTilt(new Point2d(kpts[LeftEye].X, kpts[LeftEye].Y), new Point2d(kpts[RightEye].X, kpts[RightEye].Y)));
+        if (kpts[LeftEar].Conf >= ConfThreshold && kpts[RightEar].Conf >= ConfThreshold)
+            rawHeadRoll = Math.Max(rawHeadRoll, HorizontalTilt(new Point2d(kpts[LeftEar].X, kpts[LeftEar].Y), new Point2d(kpts[RightEar].X, kpts[RightEar].Y)));
+
+        double rawLateralNeck = Math.Max(AngleFromVertical(shoulderMid, headPt), rawHeadRoll * 1.15);
+        double rawVerticalRatio = (shoulderMid.Y - facePt.Y) / shoulderWidth;
+        double rawForwardDrop = Math.Max(0.0, (0.54 - rawVerticalRatio) * 145.0);
 
         if (kpts[LeftEar].Conf >= ConfThreshold && kpts[RightEar].Conf >= ConfThreshold && kpts[Nose].Conf >= ConfThreshold)
         {
             double earMidY = (kpts[LeftEar].Y + kpts[RightEar].Y) / 2.0;
             double earPitchRatio = (kpts[Nose].Y - earMidY) / shoulderWidth;
-            if (earPitchRatio > 0.14)
-                rawForwardDrop = Math.Max(rawForwardDrop, (earPitchRatio - 0.14) * 110.0);
+            if (earPitchRatio > 0.08)
+                rawForwardDrop = Math.Max(rawForwardDrop, (earPitchRatio - 0.08) * 145.0);
         }
 
         double rawShoulder = HorizontalTilt(ls, rs);
@@ -192,22 +200,23 @@ public sealed class YoloPoseEngine : IDisposable
             var hipMid = new Point2d(
                 (kpts[LeftHip].X + kpts[RightHip].X) / 2.0,
                 (kpts[LeftHip].Y + kpts[RightHip].Y) / 2.0);
-            rawSpine = AngleFromVertical(hipMid, shoulderMid);
+            rawSpine = Math.Max(AngleFromVertical(hipMid, shoulderMid), rawForwardDrop * 0.65);
         }
         else
         {
             double dxRatio = Math.Abs(headPt.X - shoulderMid.X) / shoulderWidth;
-            rawSpine = Math.Max(Math.Atan(dxRatio) * (180.0 / Math.PI) * 0.8, rawForwardDrop * 0.65);
+            rawSpine = Math.Max(Math.Atan(dxRatio) * (180.0 / Math.PI) * 0.9, rawForwardDrop * 0.75);
         }
 
         _emaNeck = Smooth(_emaNeck, rawLateralNeck);
-        _emaForwardDrop = Smooth(_emaForwardDrop, rawForwardDrop);
+        _emaVerticalRatio = Smooth(_emaVerticalRatio, rawVerticalRatio);
+        _emaHeadRoll = Smooth(_emaHeadRoll, rawHeadRoll);
         _emaShoulder = Smooth(_emaShoulder, rawShoulder);
         _emaSpine = Smooth(_emaSpine, rawSpine);
 
         double lateralNeck = _emaNeck.Value;
-        double forwardDrop = _emaForwardDrop.Value;
-        double neckAngle = Math.Sqrt(lateralNeck * lateralNeck + forwardDrop * forwardDrop);
+        double verticalRatio = _emaVerticalRatio.Value;
+        double headRoll = _emaHeadRoll.Value;
         double shoulderAngle = _emaShoulder.Value;
         double spineAngle = _emaSpine.Value;
 
@@ -216,40 +225,56 @@ public sealed class YoloPoseEngine : IDisposable
             if (_calibSamples[0].Neck < 0)
                 _calibSamples.Clear();
 
-            _calibSamples.Add((lateralNeck, shoulderAngle, spineAngle, forwardDrop));
+            _calibSamples.Add((lateralNeck, shoulderAngle, spineAngle, verticalRatio, headRoll));
             if (_calibSamples.Count >= CalibrationTargetFrames)
             {
                 _baseNeck = _calibSamples.Average(s => s.Neck);
                 _baseShoulder = _calibSamples.Average(s => s.Shoulder);
                 _baseSpine = _calibSamples.Average(s => s.Spine);
-                _baseForwardDrop = _calibSamples.Average(s => s.ForwardDrop);
+                _baseVerticalRatio = _calibSamples.Average(s => s.VerticalRatio);
+                _baseHeadRoll = _calibSamples.Average(s => s.HeadRoll);
                 IsCalibrated = true;
                 _calibSamples.Clear();
             }
         }
 
-        double effLatNeck = IsCalibrated ? Math.Abs(lateralNeck - _baseNeck) : lateralNeck;
-        double effFwdDrop = IsCalibrated ? Math.Max(0.0, forwardDrop - _baseForwardDrop) : forwardDrop;
+        double earPitchDrop = 0.0;
+        if (kpts[LeftEar].Conf >= ConfThreshold && kpts[RightEar].Conf >= ConfThreshold && kpts[Nose].Conf >= ConfThreshold)
+        {
+            double earMidY = (kpts[LeftEar].Y + kpts[RightEar].Y) / 2.0;
+            double earPitchRatio = (kpts[Nose].Y - earMidY) / shoulderWidth;
+            if (earPitchRatio > 0.08)
+                earPitchDrop = (earPitchRatio - 0.08) * 145.0;
+        }
+
+        double uncalFwd = Math.Max(Math.Max(0.0, (0.54 - verticalRatio) * 145.0), earPitchDrop);
+        double calFwd = Math.Max(Math.Max(0.0, (_baseVerticalRatio - verticalRatio) * 180.0), earPitchDrop);
+
+        double effLatNeck = IsCalibrated ? Math.Max(Math.Abs(lateralNeck - _baseNeck), Math.Abs(headRoll - _baseHeadRoll) * 1.15) : lateralNeck;
+        double effFwdDrop = IsCalibrated ? calFwd : uncalFwd;
+        double neckAngle = Math.Sqrt(lateralNeck * lateralNeck + uncalFwd * uncalFwd);
         double effNeck = Math.Sqrt(effLatNeck * effLatNeck + effFwdDrop * effFwdDrop);
         double effShoulder = IsCalibrated ? Math.Abs(shoulderAngle - _baseShoulder) : shoulderAngle;
-        double effSpine = IsCalibrated ? Math.Abs(spineAngle - _baseSpine) : spineAngle;
+        double effSpine = IsCalibrated ? Math.Max(Math.Abs(spineAngle - _baseSpine), effFwdDrop * 0.70) : spineAngle;
 
-        int neckScore = ClampScore(100.0 - Math.Max(0.0, effNeck - 6.0) * 3.8);
+        int neckScore = ClampScore(100.0 - Math.Max(0.0, effNeck - 3.5) * 5.2);
         string neckText = neckScore >= 80 ? "Normal" : neckScore >= 55 ? "Hafif Eğik" : "İleri / Eğik";
 
-        int shoulderScore = ClampScore(100.0 - Math.Max(0.0, effShoulder - 3.0) * 6.0);
+        int shoulderScore = ClampScore(100.0 - Math.Max(0.0, effShoulder - 2.0) * 7.5);
         string shoulderText = shoulderScore >= 80 ? "Dengeli" : shoulderScore >= 55 ? "Hafif Asimetrik" : "Dengesiz";
 
-        int postureScore = ClampScore(100.0 - Math.Max(0.0, effSpine - 5.0) * 4.5);
+        int postureScore = ClampScore(100.0 - Math.Max(0.0, effSpine - 3.0) * 5.8);
         string postureText = postureScore >= 80 ? "Dik / Dengeli" : postureScore >= 55 ? "Hafif Kambur" : "Eğik / Kambur";
 
         var (handScore, handText) = EvaluateHands(kpts, ls, rs, shoulderWidth);
 
-        int overall = ClampScore(
-            neckScore * 0.35 +
+        double weighted =
+            neckScore * 0.40 +
             shoulderScore * 0.25 +
-            postureScore * 0.30 +
-            handScore * 0.10);
+            postureScore * 0.25 +
+            handScore * 0.10;
+        int worstCore = Math.Min(neckScore, Math.Min(shoulderScore, postureScore));
+        int overall = ClampScore(Math.Min(weighted, worstCore + 15.0));
 
         string statusLabel, statusLevel;
         Scalar hudColor;

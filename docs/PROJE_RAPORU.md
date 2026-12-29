@@ -44,7 +44,7 @@ Bilgisayar başında uzun süre çalışan öğrenciler ve ofis çalışanları,
 | FR-03 | İşlevsel | Yana eğime ek olarak öne baş düşmesini (`verticalNeckRatio`, `earPitchRatio`) tespit eder. |
 | FR-04 | İşlevsel | `Kalibrasyon Yap` ile 12 karelik kişisel dik oturuş referansı alınır. |
 | FR-05 | İşlevsel | `Testi Başlat` ile 20 saniyelik test yapılır; ortalama puanlar ve en düşük puanlı kanıt fotoğrafı veritabanına kaydedilir. |
-| FR-06 | İşlevsel | `Duruş Koçu` açıkken 8 saniye üst üste kötü duruşta sesli ve görsel bildirim verilir. |
+| FR-06 | İşlevsel | `Duruş Koçu` açıkken 3 saniye üst üste kötü duruşta (< 70 puan) sesli ve görsel bildirim verilir. |
 | FR-07 | İşlevsel | Yalnızca Admin geçmiş kayıtları, trend grafiğini, kullanıcı yönetimini görebilir ve CSV/JSON/HTML raporu indirebilir. |
 | NFR-01 | İşlevsel Olmayan | **Güvenlik:** Parolalar düz metin tutulmaz; PBKDF2-HMAC-SHA256 + 16-byte rastgele tuz (salt) ile özetlenir. |
 | NFR-02 | İşlevsel Olmayan | **Güvenlik:** Tüm SQL sorguları parametreli çalıştırılarak SQL enjeksiyonu engellenir. |
@@ -100,7 +100,7 @@ flowchart LR
     E --> F{"Test Aktif mi?"}
     F -- "Evet (20 sn)" --> G["Ortalama + En Kötü Kare Kaydı (SQLite)"]
     F -- "Hayır" --> H{"Duruş Koçu Açık mı?"}
-    H -- "8 sn Kötü Duruş" --> I["Sesli & Windows Bildirim Uyarısı"]
+    H -- "3 sn Kötü Duruş" --> I["Sesli & Windows Bildirim Uyarısı"]
     G --> J["Admin Paneli (Trend, Kullanıcı, CSV/JSON/HTML)"]
 ```
 
