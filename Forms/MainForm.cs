@@ -306,6 +306,12 @@ public sealed class MainForm : Form
             btnCoach.Text = _coachEnabled ? "Duruş Koçu: Açık" : "Duruş Koçu: Kapalı";
             btnCoach.BackColor = _coachEnabled ? Color.FromArgb(5, 150, 105) : Color.FromArgb(30, 41, 59);
             btnCoach.ForeColor = _coachEnabled ? Color.White : Color.FromArgb(203, 213, 225);
+            if (!_coachEnabled && !_testActive && _lblStatusPill.BackColor == Color.FromArgb(185, 28, 28))
+            {
+                _lblStatusPill.Text = "DURUM: Hazır";
+                _lblStatusPill.BackColor = Color.FromArgb(19, 30, 51);
+                _lblStatusPill.ForeColor = Color.FromArgb(226, 232, 240);
+            }
         };
 
         var lblTimer = new Label
@@ -322,9 +328,9 @@ public sealed class MainForm : Form
         var lblStatus = new Label
         {
             Text = "DURUM: Başlatılıyor...",
-            Size = new Size(220, 32),
+            Size = new Size(290, 32),
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(bar.Width - 390, 13),
+            Location = new Point(bar.Width - 460, 13),
             TextAlign = ContentAlignment.MiddleCenter,
             BackColor = Color.FromArgb(19, 30, 51),
             ForeColor = Color.FromArgb(226, 232, 240),
@@ -440,6 +446,7 @@ public sealed class MainForm : Form
         var lblMidTitle = new Label
         {
             Text = "İskelet & Duruş Analizi",
+            UseMnemonic = false,
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 11f, FontStyle.Bold),
             Dock = DockStyle.Fill
@@ -1046,14 +1053,26 @@ public sealed class MainForm : Form
 
             if (_coachEnabled)
             {
-                if (metrics.StatusLevel == "bad")
+                if (metrics.OverallScore < 70)
                 {
                     _badPostureSince ??= DateTime.Now;
-                    if ((DateTime.Now - _badPostureSince.Value).TotalSeconds >= 8 &&
-                        (DateTime.Now - _lastCoachAlert).TotalSeconds >= 20)
+                    if ((DateTime.Now - _badPostureSince.Value).TotalSeconds >= 3 &&
+                        (DateTime.Now - _lastCoachAlert).TotalSeconds >= 10)
                     {
                         _lastCoachAlert = DateTime.Now;
                         SystemSounds.Exclamation.Play();
+                        Task.Run(() =>
+                        {
+                            try
+                            {
+                                Console.Beep(880, 150);
+                                Console.Beep(1100, 220);
+                            }
+                            catch { }
+                        });
+                        _lblStatusPill.Text = "⚠ DURUŞ KOÇU: Sırtınızı dikleştirin!";
+                        _lblStatusPill.BackColor = Color.FromArgb(185, 28, 28);
+                        _lblStatusPill.ForeColor = Color.White;
                         _trayIcon.ShowBalloonTip(4000, "Akıllı Duruş Koçu",
                             "Duruşunuz bozuldu! Lütfen sırtınızı dikleştirip ekranı göz hizasına alın.",
                             ToolTipIcon.Warning);
@@ -1062,12 +1081,24 @@ public sealed class MainForm : Form
                 else
                 {
                     _badPostureSince = null;
+                    if (!_testActive && _lblStatusPill.BackColor == Color.FromArgb(185, 28, 28))
+                    {
+                        _lblStatusPill.Text = "DURUM: Hazır";
+                        _lblStatusPill.BackColor = Color.FromArgb(19, 30, 51);
+                        _lblStatusPill.ForeColor = Color.FromArgb(226, 232, 240);
+                    }
                 }
             }
         }
         else
         {
             _badPostureSince = null;
+            if (!_testActive && _lblStatusPill.BackColor == Color.FromArgb(185, 28, 28))
+            {
+                _lblStatusPill.Text = "DURUM: Hazır";
+                _lblStatusPill.BackColor = Color.FromArgb(19, 30, 51);
+                _lblStatusPill.ForeColor = Color.FromArgb(226, 232, 240);
+            }
             _skeletonCanvas.ClearPose();
             _lblOverallScore.Text = "Puan: --";
             _lblPostureBadge.Text = metrics.StatusLabel;
@@ -1472,11 +1503,11 @@ internal sealed class MetricProgressRow : Panel
         {
             Text = "Bekleniyor (0)",
             ForeColor = Color.FromArgb(148, 163, 184),
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleRight,
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Size = new Size(165, 18),
-            Location = new Point(Width - 165, 2)
+            Size = new Size(138, 18),
+            Location = new Point(Width - 138, 2)
         };
         _barTrack = new Panel
         {
