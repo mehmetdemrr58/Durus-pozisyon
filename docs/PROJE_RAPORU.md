@@ -116,14 +116,15 @@ BAŞLA
 
   omuzOrta = (solOmuz + sağOmuz) / 2
   omuzGenislik = mesafe(solOmuz, sağOmuz)
-  yanBoyunAcisi = DikeydenAci(omuzOrta, basNoktasi)
+  basEgimi = MAKS(YataydanAci(solGöz, sağGöz), YataydanAci(solKulak, sağKulak))
+  yanBoyunAcisi = MAKS(DikeydenAci(omuzOrta, basNoktasi), basEgimi * 1.15)
   dikeyOran = (omuzOrta.y - burun.y) / omuzGenislik
-  oneEgimAcisi = MAKS(0, (0.44 - dikeyOran) * 115)
+  oneEgimAcisi = MAKS(0, (0.54 - dikeyOran) * 145)
 
   EĞER kulaklar ve burun görünüyorsa İSE
       kulakOrani = (burun.y - kulakOrta.y) / omuzGenislik
-      EĞER kulakOrani > 0.14 İSE
-          oneEgimAcisi = MAKS(oneEgimAcisi, (kulakOrani - 0.14) * 110)
+      EĞER kulakOrani > 0.08 İSE
+          oneEgimAcisi = MAKS(oneEgimAcisi, (kulakOrani - 0.08) * 145)
       EĞER SONU
   EĞER SONU
 
@@ -131,10 +132,12 @@ BAŞLA
   omuzAcisi = YataydanAci(solOmuz, sağOmuz)
 
   EĞER kalibreEdildi İSE
-      boyunAcisi ve omuzAcisi değerlerinden kişisel referansı çıkar
+      boyun, omuz, gövde, basEgimi ve dikeyOran değerlerinden kişisel referansı çıkar
   EĞER SONU
 
-  genelPuan = boyunPuan*0.35 + omuzPuan*0.25 + govdePuan*0.30 + elPuan*0.10
+  agirlikliPuan = boyunPuan*0.40 + omuzPuan*0.25 + govdePuan*0.25 + elPuan*0.10
+  enKotuEksen = MİN(boyunPuan, omuzPuan, govdePuan)
+  genelPuan = MİN(agirlikliPuan, enKotuEksen + 15)
   EĞER genelPuan >= 80 İSE durum = "İYİ, DİK DURUŞ"
   DEĞİLSE EĞER genelPuan >= 55 İSE durum = "DİKKAT EDİLMELİ"
   DEĞİLSE durum = "KÖTÜ DURUŞ"
@@ -200,7 +203,14 @@ erDiagram
 
 ## 6. Yazılım Test Süreçleri, Hata Ayıklama ve Optimizasyon
 
-### 6.1 Sınır Değer Analizi (Duruş Puanı ve Eşikler)
+### 6.1 Otomatik Birim Testleri (`AkilliDurusAnalizi.Tests`)
+`dotnet test` ile çalışan **5/5 başarılı xUnit testi** (`CoreTests.cs`):
+- Varsayılan Admin doğrulaması ve hatalı şifre reddi
+- Kullanıcı kayıt validasyonu (boş ad, geçersiz e-posta, kısa şifre, mükerrer e-posta)
+- Test kaydı CRUD, Admin/Kullanıcı rol filtreleme ve `CSV` / `JSON` / `HTML` dışa aktarma
+- `YoloPoseEngine.AngleFromVertical` ve `HorizontalTilt` açı hesap doğrulamaları
+
+### 6.2 Sınır Değer Analizi (Duruş Puanı ve Eşikler)
 | Test Girdisi | Beklenen Sonuç | Neden Seçildi? |
 |---|---|---|
 | `overallScore = 80` | `İYİ, DİK DURUŞ` (Yeşil) | İyi duruş alt sınır değeri |
@@ -210,12 +220,12 @@ erDiagram
 | Öne baş düşmesi (`dikeyOran = 0.08`) | Yüksek boyun açısı, kırmızı/sarı uyarı | Ön kamera kör noktası testi |
 | Admin dışı kullanıcı dışa aktarma | Erişim engellendi / sekme gizli | Yetkilendirme testi |
 
-### 6.2 Tespit Edilip Çözülen Gerçek Hatalar (Debugging)
+### 6.3 Tespit Edilip Çözülen Gerçek Hatalar (Debugging)
 1. **Çalışma Zamanı Hatası (`SQLite Error 19: UNIQUE constraint failed: users.email`):** Eski `Admin` kaydı ve mevcut `admin@gmail.com` çakışıyordu; `SeedDefaultAdmin` önce e-posta kontrolü yapacak şekilde düzeltildi.
 2. **Mantık Hatası (Öne eğilince `Boyun: 2 deg` göstermesi):** Sadece X ekseni yana eğim ölçülüyordu; `verticalNeckRatio` ve `earPitchRatio` eklenerek öne baş düşmesi yakalandı.
 3. **Arayüz Yerleşim Hatası:** `DockStyle.Fill` nedeniyle `Kayıtları Temizle / Dışa Aktar` sayfasındaki butonların üst üste binmesi `DockStyle.None` ile giderildi; sol menü genişliği `255px` yapılarak yazı taşması önlendi.
 
-### 6.3 Optimizasyon
+### 6.4 Optimizasyon
 - ONNX Runtime grafik optimizasyonu: `GraphOptimizationLevel.ORT_ENABLE_ALL`.
 - EMA (`alpha = 0.35`) yumuşatma ile eklem titreşiminin engellenmesi.
 - Arayüz ve kamera/YOLO iş parçacıklarının ayrılması (`Task.Run` + `BeginInvoke`).

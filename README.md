@@ -64,16 +64,18 @@ AkilliDurusAnalizi/
 │   └── YoloPoseEngine.cs             # YOLO11n-Pose ONNX çıkarım & açı analizi
 ├── Models/
 │   └── yolo11n-pose.onnx             # Yerel poz tahmin modeli (COCO-17)
+├── AkilliDurusAnalizi.Tests/
+│   ├── AkilliDurusAnalizi.Tests.csproj
+│   └── CoreTests.cs                  # xUnit birim testleri (5/5)
 └── docs/
     ├── PROJE_RAPORU.md               # Kapsamlı proje raporu
-    ├── KULLANIM_KILAVUZU.md          # Son kullanıcı ve Admin kılavuzu
-    └── SUNUM_AKISI.md                # Sunum planı ve konuşma metni
+    ├── KULLANIM_KILAVUZU.md          # Ekran görüntülü kullanım kılavuzu
+    └── images/                       # Arayüz ekran görüntüleri
 ```
 
 ## Dokümantasyon
 - [Proje Raporu](docs/PROJE_RAPORU.md)
 - [Kullanım Kılavuzu](docs/KULLANIM_KILAVUZU.md)
-- [Sunum Akışı](docs/SUNUM_AKISI.md)
 
 ## Ekran Görüntüleri
 ### Canlı Analiz, 2D İskelet ve Duruş Koçu
