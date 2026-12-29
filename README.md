@@ -75,5 +75,17 @@ AkilliDurusAnalizi/
 - [Kullanım Kılavuzu](docs/KULLANIM_KILAVUZU.md)
 - [Sunum Akışı](docs/SUNUM_AKISI.md)
 
+## Ekran Görüntüleri
+### Canlı Analiz, 2D İskelet ve Duruş Koçu
+![Canlı Analiz](docs/images/Arayuz_1_Canli_Analiz.png)
+
+### Geçmiş Kayıtlar ve Gelişim Trend Grafiği (Admin)
+![Geçmiş Kayıtlar ve Trend Grafiği](docs/images/Arayuz_2_Gecmis_Ve_Trend.png)
+
+## Otomatik Testler
+```powershell
+dotnet test AkilliDurusAnalizi.Tests\AkilliDurusAnalizi.Tests.csproj -c Release
+```
+
 ## Sürüm Geçmişi
 - `v1.0.0` — İlk kararlı sürüm (YOLO11n-Pose ONNX, Duruş Koçu, Trend Grafiği, Kanıt Fotoğrafı, Admin Kullanıcı Yönetimi, CSV/JSON/HTML raporlama).

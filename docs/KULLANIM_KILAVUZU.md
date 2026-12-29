@@ -18,6 +18,8 @@
 3. **Testi Başlat** butonuna basın. 20 saniyelik geri sayım başlar.
 4. Test bittiğinde ortalama puanlarınız ve en düşük puanlı anın **iskelet kanıt fotoğrafı** veritabanına kaydedilir.
 
+![Canlı Analiz Ekranı](images/Arayuz_1_Canli_Analiz.png)
+
 ## 4. Anlık Duruş Koçu
 1. Üst çubuğun solundaki **`Duruş Koçu: Kapalı`** butonuna tıklayın; yeşil **`Duruş Koçu: Açık`** olur.
 2. Test başlatmadan arka planda çalışır.
@@ -25,6 +27,8 @@
 
 ## 5. Admin Özellikleri (Yalnızca `Admin` Rolü)
 - **Geçmiş Kayıtlar:** Tüm kullanıcıların testlerini listeler ve üstte **Gelişim & Trend Grafiği** gösterir. Bir satıra çift tıklayarak **Sonuç Detayı** (ve kanıt fotoğrafı) ekranını açabilirsiniz.
+
+![Geçmiş Kayıtlar ve Trend Grafiği](images/Arayuz_2_Gecmis_Ve_Trend.png)
 - **Sonuç Detayı:** Genel/alt puanlar, ortalama açılar, ergonomik öneriler ve en düşük duruş anına ait iskelet kanıt fotoğrafını gösterir.
 - **Kayıtları Temizle / Dışa Aktar:**
   - Özet kartlarda toplam test, ortalama ve en yüksek puan yer alır.
