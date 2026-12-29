@@ -68,14 +68,8 @@ AkilliDurusAnalizi/
 │   ├── AkilliDurusAnalizi.Tests.csproj
 │   └── CoreTests.cs                  # xUnit birim testleri (5/5)
 └── docs/
-    ├── PROJE_RAPORU.md               # Kapsamlı proje raporu
-    ├── KULLANIM_KILAVUZU.md          # Ekran görüntülü kullanım kılavuzu
     └── images/                       # Arayüz ekran görüntüleri
 ```
-
-## Dokümantasyon
-- [Proje Raporu](docs/PROJE_RAPORU.md)
-- [Kullanım Kılavuzu](docs/KULLANIM_KILAVUZU.md)
 
 ## Ekran Görüntüleri
 ### Canlı Analiz, 2D İskelet ve Duruş Koçu
