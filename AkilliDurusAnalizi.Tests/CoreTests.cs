@@ -120,4 +120,36 @@ public sealed class CoreTests
         Assert.Equal(0.0, YoloPoseEngine.HorizontalTilt(new Point2d(50, 100), new Point2d(150, 100)), 2);
         Assert.Equal(45.0, YoloPoseEngine.HorizontalTilt(new Point2d(100, 100), new Point2d(200, 200)), 2);
     }
+
+    [Fact]
+    public void SelectPrimaryCandidate_PrefersForegroundCenteredPerson_OverBackground()
+    {
+        var candidates = new[]
+        {
+            new PersonCandidate(10, 120, 220, 130, 220, 0.96f),
+            new PersonCandidate(25, 320, 280, 280, 340, 0.78f)
+        };
+        Assert.Equal(25, YoloPoseEngine.SelectPrimaryCandidate(candidates, 640, 480, null, 0f));
+    }
+
+    [Fact]
+    public void SelectPrimaryCandidate_KeepsLockOnSeatedUser_WhenPasserbyAppears()
+    {
+        var candidates = new[]
+        {
+            new PersonCandidate(3, 140, 260, 250, 320, 0.92f),
+            new PersonCandidate(8, 360, 270, 230, 300, 0.80f)
+        };
+        Assert.Equal(8, YoloPoseEngine.SelectPrimaryCandidate(candidates, 640, 480, new Point2f(350, 270), 235f));
+    }
+
+    [Fact]
+    public void SelectPrimaryCandidate_IgnoresTinyBackgroundPerson()
+    {
+        var candidates = new[]
+        {
+            new PersonCandidate(5, 320, 200, 80, 90, 0.95f)
+        };
+        Assert.Equal(-1, YoloPoseEngine.SelectPrimaryCandidate(candidates, 640, 480, null, 0f));
+    }
 }

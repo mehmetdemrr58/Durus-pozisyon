@@ -7,6 +7,8 @@ namespace AkilliDurusAnalizi.Services;
 
 public readonly record struct KeypointNorm(float X, float Y, float Conf);
 
+public readonly record struct PersonCandidate(int AnchorIndex, float Cx, float Cy, float W, float H, float Conf);
+
 public sealed class PostureMetrics
 {
     public bool Detected { get; init; }
@@ -76,6 +78,9 @@ public sealed class YoloPoseEngine : IDisposable
     private double? _emaVerticalRatio;
     private double? _emaHeadRoll;
     private (float X, float Y, float Conf)[]? _emaKpts;
+    private Point2f? _lockedCenter;
+    private float _lockedWidth;
+    private int _missedLockFrames;
 
     private readonly List<(double Neck, double Shoulder, double Spine, double VerticalRatio, double HeadRoll)> _calibSamples = [];
     private const int CalibrationTargetFrames = 12;
@@ -119,6 +124,9 @@ public sealed class YoloPoseEngine : IDisposable
     {
         IsCalibrated = false;
         _calibSamples.Clear();
+        _lockedCenter = null;
+        _lockedWidth = 0f;
+        _missedLockFrames = 0;
     }
 
     public (Mat Annotated, PostureMetrics Metrics) AnalyzeFrame(Mat frameBgr)
@@ -370,20 +378,46 @@ public sealed class YoloPoseEngine : IDisposable
         var output = results.First().AsTensor<float>();
         int numAnchors = output.Dimensions[2];
 
-        int bestIdx = -1;
-        float bestConf = 0.35f;
+        var candidates = new List<PersonCandidate>();
         for (int a = 0; a < numAnchors; a++)
         {
             float conf = output[0, 4, a];
-            if (conf > bestConf)
-            {
-                bestConf = conf;
-                bestIdx = a;
-            }
+            if (conf < 0.40f) continue;
+
+            float cx = (output[0, 0, a] - padX) / scale;
+            float cy = (output[0, 1, a] - padY) / scale;
+            float bw = output[0, 2, a] / scale;
+            float bh = output[0, 3, a] / scale;
+            candidates.Add(new PersonCandidate(a, cx, cy, bw, bh, conf));
         }
 
+        int bestIdx = SelectPrimaryCandidate(candidates, origW, origH, _lockedCenter, _lockedWidth);
         if (bestIdx < 0)
+        {
+            _missedLockFrames++;
+            if (_missedLockFrames >= 15)
+            {
+                _lockedCenter = null;
+                _lockedWidth = 0f;
+            }
             return null;
+        }
+
+        var chosen = candidates.First(c => c.AnchorIndex == bestIdx);
+        _missedLockFrames = 0;
+        if (_lockedCenter is null)
+        {
+            _lockedCenter = new Point2f(chosen.Cx, chosen.Cy);
+            _lockedWidth = chosen.W;
+        }
+        else
+        {
+            const float lockAlpha = 0.30f;
+            _lockedCenter = new Point2f(
+                lockAlpha * chosen.Cx + (1f - lockAlpha) * _lockedCenter.Value.X,
+                lockAlpha * chosen.Cy + (1f - lockAlpha) * _lockedCenter.Value.Y);
+            _lockedWidth = lockAlpha * chosen.W + (1f - lockAlpha) * _lockedWidth;
+        }
 
         var kpts = new (float X, float Y, float Conf)[17];
         for (int k = 0; k < 17; k++)
@@ -397,6 +431,92 @@ public sealed class YoloPoseEngine : IDisposable
                 kc);
         }
         return kpts;
+    }
+
+    public static int SelectPrimaryCandidate(
+        IReadOnlyList<PersonCandidate> candidates,
+        int frameW,
+        int frameH,
+        Point2f? lockedCenter,
+        float lockedWidth)
+    {
+        if (candidates.Count == 0 || frameW <= 0 || frameH <= 0)
+            return -1;
+
+        var filtered = new List<PersonCandidate>();
+        foreach (var c in candidates)
+        {
+            if (c.W / frameW >= 0.18f && c.H / frameH >= 0.22f)
+                filtered.Add(c);
+        }
+        if (filtered.Count == 0)
+            return -1;
+
+        filtered.Sort((a, b) => b.Conf.CompareTo(a.Conf));
+        var nms = new List<PersonCandidate>();
+        foreach (var cand in filtered)
+        {
+            bool suppressed = false;
+            foreach (var kept in nms)
+            {
+                if (ComputeIoU(cand, kept) > 0.45f)
+                {
+                    suppressed = true;
+                    break;
+                }
+            }
+            if (!suppressed)
+                nms.Add(cand);
+        }
+
+        float frameArea = frameW * frameH;
+        float halfW = frameW * 0.5f;
+        int bestAnchor = -1;
+        float bestScore = float.NegativeInfinity;
+
+        foreach (var c in nms)
+        {
+            float areaNorm = (c.W * c.H) / frameArea;
+            float centerScore = 1f - Math.Clamp(Math.Abs(c.Cx - halfW) / halfW, 0f, 1f);
+            float score = areaNorm * 1.8f + centerScore * 0.45f + c.Conf * 0.25f;
+
+            if (lockedCenter is not null && lockedWidth > 1f)
+            {
+                float dx = Math.Abs(c.Cx - lockedCenter.Value.X) / frameW;
+                float dw = Math.Abs(c.W - lockedWidth) / Math.Max(lockedWidth, 1f);
+                if (dx < 0.25f && dw < 0.45f)
+                    score += 0.65f * (1f - dx / 0.25f);
+                else if (dx > 0.35f)
+                    score -= 0.30f;
+            }
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestAnchor = c.AnchorIndex;
+            }
+        }
+
+        return bestAnchor;
+    }
+
+    private static float ComputeIoU(PersonCandidate a, PersonCandidate b)
+    {
+        float ax1 = a.Cx - a.W * 0.5f, ay1 = a.Cy - a.H * 0.5f;
+        float ax2 = a.Cx + a.W * 0.5f, ay2 = a.Cy + a.H * 0.5f;
+        float bx1 = b.Cx - b.W * 0.5f, by1 = b.Cy - b.H * 0.5f;
+        float bx2 = b.Cx + b.W * 0.5f, by2 = b.Cy + b.H * 0.5f;
+
+        float ix1 = Math.Max(ax1, bx1);
+        float iy1 = Math.Max(ay1, by1);
+        float ix2 = Math.Min(ax2, bx2);
+        float iy2 = Math.Min(ay2, by2);
+
+        float iw = Math.Max(0f, ix2 - ix1);
+        float ih = Math.Max(0f, iy2 - iy1);
+        float inter = iw * ih;
+        float union = a.W * a.H + b.W * b.H - inter;
+        return union > 1e-5f ? inter / union : 0f;
     }
 
     private double Smooth(double? prev, double val) =>
